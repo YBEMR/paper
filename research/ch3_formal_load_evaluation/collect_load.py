@@ -1,6 +1,10 @@
 """Collect post-clock evidence for both new arrival-rate levels using the frozen cell codec."""
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
+import multiprocessing
+import os
+import resource
 import subprocess
 import tempfile
 import time
@@ -57,6 +61,18 @@ def bridge(path,dest):
     path.symlink_to(dest,target_is_directory=True)
 
 
+def archive_flow(job):
+    view,work,obj,pct=job
+    blocks=collect_formal.archive_flow(view,obj)
+    physical=work/"physical"/obj["id"]
+    n,v=physical_archive.verify_archive(physical)
+    files={p.name:sha(p) for p in sorted(physical.iterdir()) if p.suffix==".tar" or p.name=="index.json"}
+    json_out(physical/"verification.json",dict(load_pct=pct,case=obj["id"],verified_plans=n,
+             verified_certificate_versions=v,archive_sha256=files))
+    print("archived and byte-verified",pct,obj["id"],n,v,flush=True)
+    return blocks
+
+
 def collect_load(raw,pct,staging,receipts,registered):
     work=staging/f"L{pct}"
     work.mkdir()
@@ -74,15 +90,14 @@ def collect_load(raw,pct,staging,receipts,registered):
     collect_formal.OUT=stage_accounting.OUT=work
     previous.TABLES=work/"tables"
     datasets=[[],[],[],[],[]]
-    for obj in CASES:
-        for rows,items in zip(datasets,collect_formal.archive_flow(view,registered[pct,obj["id"]])):
-            rows.extend(items)
-        physical=work/"physical"/obj["id"]
-        n,v=physical_archive.verify_archive(physical)
-        files={p.name:sha(p) for p in sorted(physical.iterdir()) if p.suffix in (".tar",) or p.name=="index.json"}
-        json_out(physical/"verification.json",dict(load_pct=pct,case=obj["id"],verified_plans=n,
-                 verified_certificate_versions=v,archive_sha256=files))
-        print("archived and byte-verified",pct,obj["id"],n,v,flush=True)
+    # Each worker owns one flow's files. map retains registration order when
+    # collecting resulting rows, independently of physical archive completion order.
+    jobs=[(view,work,registered[pct,obj["id"]],pct) for obj in CASES]
+    with ProcessPoolExecutor(max_workers=min(3,len(os.sched_getaffinity(0))),
+                             mp_context=multiprocessing.get_context("fork")) as pool:
+        for blocks in pool.map(archive_flow,jobs):
+            for rows,items in zip(datasets,blocks):
+                rows.extend(items)
     names=("cells","certificates","steps","snapshots","failures")
     for name,rows in zip(names,datasets):
         for r in rows:
@@ -131,6 +146,7 @@ def main():
     if not (raw/"formal_account.json").is_file():
         parser.error("formal unit accounts must be closed before offline collection")
     cpu,started=time.process_time(),time.perf_counter()
+    children_before=resource.getrusage(resource.RUSAGE_CHILDREN)
     history=historical_manifest()
     formal=read_json(raw/"formal_account.json")
     commit=formal["source"]
@@ -165,11 +181,13 @@ def main():
                          total_wall_s=full.get("wall_s"),observed_cpu_lower_bound_s=lower,receipts=len(recs),
                          passed=int(bool(full.get("passed")))))
     write("preflight_resources",resources,("stage","source","total_cpu_s","total_wall_s","observed_cpu_lower_bound_s"))
+    children=resource.getrusage(resource.RUSAGE_CHILDREN)
+    workers_cpu=children.ru_utime+children.ru_stime-children_before.ru_utime-children_before.ru_stime
     totals=dict(started=len(receipts),registered=504,nominal_core_seconds=30240,history=history,formal=formal,
                 issued_s=sum(r["bound"] for r in receipts.values()),unit_cpu_s=sum(r["cpu_s"] for r in receipts.values()),
                 unit_wall_s=sum(r["wall"] for r in receipts.values()),charged_s=sum(r["charged"] for r in receipts.values()),
                 preparation=read_json(raw/"preparation_account.json") if (raw/"preparation_account.json").is_file() else None,
-                collection_cpu_s=time.process_time()-cpu,collection_wall_s=time.perf_counter()-started)
+                collection_cpu_s=time.process_time()-cpu+workers_cpu,collection_wall_s=time.perf_counter()-started)
     assert totals["issued_s"]<=30240 and totals["charged_s"]<=totals["issued_s"]
     json_out(OUT/"budget.json",totals)
 

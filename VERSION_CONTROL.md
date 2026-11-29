@@ -1,5 +1,7 @@
 # 版本回溯说明
 
+第三章当前正式算法和不可变运行入口以根目录 [FORMAL_ALGORITHMS.md](FORMAL_ALGORITHMS.md) 与 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json) 为准；历史报告保留，正式实验须按登记核查实际来源和入口，不要求将大型实验分支合入 main。
+
 2026-10-07建立当前项目的首次基线。远程仓库：<https://github.com/YBEMR/paper>。
 
 ## 本次保存范围

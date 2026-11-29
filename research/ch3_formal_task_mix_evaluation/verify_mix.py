@@ -110,6 +110,13 @@ def main():
                     summary["new_cells"]+=1
             assert seen==set(index["plans"])
             print("verified",level,c,flush=True)
+    categories=data("delivery_timing")
+    assert len(categories)==21
+    for item in categories:
+        level,method=int(item["mix_pct"]),item["arm"]
+        rec=[x for key,records in certs.items() if key[0]==level and key[2]==method for x in records]
+        assert sum(int(item[k]) for k in ("eligible","past_cell_cutoff","past_search_phase","unconfirmed"))==len(rec)
+        assert int(item["eligible"])==sum(int(x["eligible"]) for x in rec)
     comparisons={(int(r["mix_pct"]),r["other"]):r for r in data("comparisons")}
     cross={(int(r["low_pct"]),int(r["high_pct"]),r["arm"]):r for r in data("mix_comparisons")}
     fixed={(int(r["mix_pct"]),r["arm"]):r for r in data("fixed_mix_energy")}

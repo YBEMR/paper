@@ -61,7 +61,7 @@ class Data:
             self.sources.add(path)
         self.tables={}
         for name in ("cells","flow_results","representatives","methods","flow_pairs","steps","failed_candidates",
-                     "fixed_mix_energy","fixed_pair_savings","pair_subset_savings","census","frequency_residency","device_activity","device_allocation"):
+                     "fixed_mix_energy","fixed_pair_savings","pair_subset_savings","census","frequency_residency","device_activity","device_allocation","delivery_timing"):
             path=OUT/"tables"/(name+".csv")
             self.sources.add(path)
             with path.open(encoding="utf-8-sig",newline="") as f:self.tables[name]=list(csv.DictReader(f))

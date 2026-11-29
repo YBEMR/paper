@@ -119,6 +119,18 @@ def main():
         ("changed_coverage",reasons_changed,("arm","case","low_pct","high_pct","low_safe","high_safe"))):
         write(name,rows,fallback)
 
+    delivery=defaultdict(Counter)
+    for r in certs:
+        t,a=int(r["mix_pct"]),r["arm"]
+        run=ci[t,r["case"],a,int(r["rep"])]
+        if int(r["eligible"]):category="eligible"
+        elif not r["t"]:category="unconfirmed"
+        elif float(r["t"])>min(60,float(run["wall_s"])):category="past_cell_cutoff"
+        else:category="past_search_phase"
+        delivery[t,a][category]+=1
+    write("delivery_timing",[dict(mix_pct=t,arm=a,**{k:delivery[t,a][k] for k in
+         ("eligible","past_cell_cutoff","past_search_phase","unconfirmed")}) for t in LEVELS for a in ARMS],
+         ("mix_pct","arm","eligible","past_cell_cutoff","past_search_phase","unconfirmed"))
     peaks=[{k:r[k] for k in ("mix_pct","batch","source_commit","case","arm","rep","plan","J","peak_C","thermal_margin_C","slack_ms",*PEAKS)}
            for r in cells if int(r["safe"])]
     write("safe_peaks",peaks,("mix_pct","case","arm","rep","peak_C","thermal_margin_C"))

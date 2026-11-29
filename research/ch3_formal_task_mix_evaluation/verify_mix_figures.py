@@ -15,7 +15,7 @@ base_sheet=audit.proof_sheet
 
 def expected():
     flows=[o["id"] for o in CASES]
-    names={"10_anytime_outcomes",*(f"02_paired_savings_{a}" for a in ARMS[1:])}
+    names={"10_delivery_timing","10_anytime_outcomes",*(f"02_paired_savings_{a}" for a in ARMS[1:])}
     for group in ("main","aux"):
         names.update([f"03_coverage_{group}",f"07_peak_safe_{group}",f"07_peak_failed_{group}",f"10_anytime_coverage_{group}"])
         for prefix in ("01_system_energy","01_per_request_energy"):

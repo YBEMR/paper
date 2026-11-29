@@ -27,7 +27,7 @@ python config/main_registry/research/formal_algorithm_registry/check_ch3.py --ch
 "$PY" -Bu check_runtime.py
 bash run_mix.sh input-check
 bash run_mix.sh preflight
-"$PY" -Bu archive_neutral.py "$WARM_ROOT"
+PYTHONPATH="$FAST_SCRATCH/site" "$PY" -Bu archive_neutral.py "$WARM_ROOT"
 # 提交并核对本次重新生成的准入记录后
 bash run_mix.sh formal --freeze "$(git rev-parse HEAD)"
 ```
@@ -37,6 +37,7 @@ bash run_mix.sh formal --freeze "$(git rev-parse HEAD)"
 在本实验目录执行 `sha256sum -c SHA256SUMS`。离线程序从排程、压缩轨迹、证书及写盘后交付时刻回读。全部新比例使用同一批次的数据。按时交付 SAFE 且满足实时性和物理认证要求的排程才具有合法能耗。每条流至少两次安全成功才纳入可靠配对。单温限时搜索失败保留原始原因。
 
 ```bash
+export PYTHONPATH="$FAST_SCRATCH/site"
 "$PY" -Bu verify_mix.py
 # 从 census.csv 选择一条 state=success 的真实运行，目标目录须尚未存在
 "$PY" -Bu restore_mix.py <30|50|70> <基础流> <算法> <重复号> <目标目录>

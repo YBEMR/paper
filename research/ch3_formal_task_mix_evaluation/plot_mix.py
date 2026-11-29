@@ -318,6 +318,21 @@ class Panels:
                 self.save(fig,f"10_anytime_{case}_{group}",arms)
         self.outcomes()
 
+    def delivery(self):
+        table={(int(r["mix_pct"]),r["arm"]):r for r in self.d.tables["delivery_timing"]}
+        columns=(("past_cell_cutoff","超过单元截止","Past cell cutoff"),("past_search_phase","超过搜索阶段截止","Past search cutoff"),
+                 ("unconfirmed","未确认写后交付","Unconfirmed delivery"))
+        fig,axes=plt.subplots(1,3,figsize=(WIDTH,3.0),layout="constrained",sharey=True)
+        for ax,(key,zh,en) in zip(axes,columns):
+            for j,a in enumerate(ARMS):
+                for i,pct in enumerate(LEVELS):
+                    ax.text(i,j,table[pct,a][key],ha="center",va="center",color=".15")
+            ax.set(xlim=(-.5,2.5),ylim=(6.5,-.5),xticks=range(3),xticklabels=TICK_LABELS,yticks=range(7),yticklabels=ARMS)
+            ax.set_title(self.tr(zh,en),fontsize=9)
+            ax.grid(False)
+        axes[1].set_xlabel(self.xlabel())
+        self.save(fig,"10_delivery_timing")
+
     def outcomes(self):
         fig,axes=plt.subplots(3,1,figsize=(WIDTH,6.45),layout="constrained",sharex=True)
         for case,ax in zip(TYPICAL,axes):
@@ -353,7 +368,7 @@ def main():
             panels.energy();panels.energy(per_request=True);panels.savings();panels.coverage();panels.peaks()
             from plot_devices import device_figures
             device_figures(panels)
-            panels.components();panels.physical();panels.anytime();files.extend(panels.files)
+            panels.components();panels.physical();panels.anytime();panels.delivery();files.extend(panels.files)
         manifest=dict(files=files,source_sha256={os.path.relpath(p,OUT).replace(os.sep,"/"):sha_file(p) for p in sorted(data.sources)},
                       frozen_physical_model=data.frozen,fonts=fonts,png_dpi=320,page_width_mm=155,
                       reconstructed_representatives=len(data.physical),cpu_s=time.process_time()-cpu,wall_s=time.perf_counter()-start)

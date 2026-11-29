@@ -196,7 +196,8 @@ class Panels:
                             ax.set_xticks(ghz if len(ghz) < 5 else [ghz[i] for i in (0,3,6,9)])
                     for row in axes:
                         peaks = [float(np.max(line.get_ydata())) for ax in row for line in ax.lines]
-                        row[0].set_ylim(0, max(1, max(peaks, default=0)*1.06))
+                        top = max(peaks, default=0)
+                        row[0].set_ylim(0, top*1.06 if top>0 else 1)
                     axes[-1,1].set_xlabel(domain.upper()+self.tr(" 频档（GHz）", " OPP (GHz)"))
                     fig.supylabel(self.tr("占统计时域的比例（%）", "Share of horizon (%)"))
                     self.cohort_legend(fig, arms, fixed)

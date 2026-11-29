@@ -8,7 +8,7 @@ HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent/"ch3_formal_energy_evaluation"))
 import verify_figures as audit
 from formal_data import ARMS, CASES
-from figure_deadline_data import OUT,TYPICAL
+from figure_deadline_data import OUT,TYPICAL,record_resources
 
 base_sheet=audit.proof_sheet
 
@@ -42,7 +42,7 @@ def deadline_proofs(proofs,dest,lang):
     base_sheet(other,dest,lang+("_png_gray" if lang=="zh" else "_png_color"))
 
 
-if __name__=="__main__":
+def main():
     png_dir = OUT / "figures"
     for lang in ("zh", "en"):
         for path in (png_dir / lang).glob("*.png"):
@@ -51,3 +51,7 @@ if __name__=="__main__":
                 assert abs(image.width*25.4/320-155)<.1, path
     audit.OUT=OUT;audit.expected=expected;audit.proof_sheet=deadline_proofs
     audit.main()
+
+
+if __name__=="__main__":
+    record_resources("verify", main)

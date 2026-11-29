@@ -89,7 +89,7 @@ def busy_union(segments):
     return sum(end-start for start,end in merged)
 
 
-def reconstruct(row,obj,requests,plan,cert,frequency,durations,request_writer,stage_writer):
+def reconstruct(row,obj,requests,plan,cert,frequency,durations,request_writers,stage_writer):
     meta={k:row[k] for k in META}
     relative=int(row["deadline_ms"])
     horizon=obj["horizon_ticks"]
@@ -102,7 +102,7 @@ def reconstruct(row,obj,requests,plan,cert,frequency,durations,request_writer,st
     allocations=Counter()
     waits,responses,slacks=[],[],[]
     last_finish=0
-    typical=row["case"] in ("N02","N09","N12")
+    typical=stage_writer is not None and row["case"] in ("N02","N09","N12")
     for j,req in enumerate(requests):
         release=Fraction(req["release_ms"])
         deadline=Fraction(req["deadline_ms"])
@@ -145,7 +145,8 @@ def reconstruct(row,obj,requests,plan,cert,frequency,durations,request_writer,st
                     waiting_ms=float(waiting),release_rounding_ms=float(rounding),pre_wait_ms=float(actual_wait[0]),
                     main_wait_ms=float(actual_wait[1]),post_wait_ms=float(actual_wait[2]),service_ms=service/10,
                     inference_device=accel)
-        request_writer.writerow(req_row)
+        for writer in request_writers:
+            writer.writerow(req_row)
         slacks.append(float(slack));responses.append(float(response));waits.append(float(waiting))
     assert abs(min(slacks)-float(row["slack_ms"]))<1e-8 and sum(allocations.values())==len(requests)
     device_rows=[]
@@ -197,31 +198,55 @@ def main():
     frequency,durations=profiles()
     cases=registration()
     diagnostics,opp,units,switch_trace=[],[],[],[]
-    reps=sorted(data("representatives"),key=lambda r:(int(r["deadline_ms"]),r["case"],r["arm"]))
+    run_diag,run_opp,run_units=[],[],[]
+    reps={(int(r["deadline_ms"]),r["case"],r["arm"]):r for r in data("representatives")}
+    cells={(int(r["deadline_ms"]),r["case"],r["arm"],int(r["rep"])):r for r in data("cells")}
     with ExitStack() as outputs:
         rw=gzip_table(outputs,"request_metrics",REQUEST_FIELDS)
+        all_requests=gzip_table(outputs,"run_request_metrics",REQUEST_FIELDS)
         sw=gzip_table(outputs,"typical_stages",STAGE_FIELDS)
-        for (level,case),group in groupby(reps,key=lambda r:(int(r["deadline_ms"]),r["case"])):
+        for (level,case),group in groupby(sorted(data("census"),key=lambda r:(int(r["deadline_ms"]),r["case"],r["arm"],int(r["rep"]))),
+                                          key=lambda r:(int(r["deadline_ms"]),r["case"])):
             obj=cases[level,case]
             req=read_csv(HERE/"inputs/inputs"/obj["input"])
             folder=OUT/"physical"/f"D{level}"/case
             index=read_json(folder/"index.json")
             files={}
             try:
-                for r in group:
-                    if not r["plan"]:
-                        diagnostics.append(dict(deadline_ms=level,case=case,arm=r["arm"],requests=len(req),has_safe=0,reliable=0))
+                for obs in group:
+                    arm=obs["arm"]
+                    repeat=int(obs["rep"])
+                    selected=reps[level,case,arm]
+                    if obs["state"]!="success":
+                        run_diag.append(dict(deadline_ms=level,case=case,arm=arm,rep=repeat,state=obs["state"],
+                                  has_safe=0,requests=len(req),reason=obs["reason"]))
                         continue
+                    r=cells[level,case,arm,repeat]
+                    r["reliable"]=selected["reliable"]
+                    is_selected=selected["rep"]==r["rep"]
                     key=r["plan"]
                     p=extract(folder,files,(index["plans"][key]["archive"],key+"/plan"))
                     v=extract(folder,files,index["certificates"][r["certificate_sha256"]])
                     assert hashlib.sha256(p.strip()).hexdigest()==key and hashlib.sha256(v).hexdigest()==r["certificate_sha256"]
                     cert=json.loads(v)
                     assert cert["plan_sha256"]==key
-                    diag,fr,dev,tr=reconstruct(r,obj,req,json.loads(p),cert,frequency,durations,rw,sw)
-                    diagnostics.append(diag);opp.extend(fr);units.extend(dev);switch_trace.extend(tr)
+                    diag,fr,dev,tr=reconstruct(r,obj,req,json.loads(p),cert,frequency,durations,
+                                         [all_requests,rw] if is_selected else [all_requests],sw if is_selected else None)
+                    run_diag.append(dict(**diag,state="success",reason=obs["reason"]))
+                    run_opp.extend(fr);run_units.extend(dev)
+                    if is_selected:
+                        assert selected["plan"]==key and selected["certificate_sha256"]==r["certificate_sha256"]
+                        diagnostics.append(diag);opp.extend(fr);units.extend(dev);switch_trace.extend(tr)
             finally:
                 for f in files.values():f.close()
+    for (level,case,arm),r in reps.items():
+        if not r["plan"]:
+            diagnostics.append(dict(deadline_ms=level,case=case,arm=arm,requests=r["requests"],has_safe=0,reliable=0))
+    diagnostics.sort(key=lambda r:(int(r["deadline_ms"]),r["case"],r["arm"]))
+    write("run_constraints",run_diag,(*META,"state","has_safe","reason"))
+    write("run_frequency_residency",run_opp,(*META,"domain","opp_index","frequency_GHz","residency_s","active_s","idle_s","transition_s","horizon_s"))
+    write("run_device_activity",run_units,(*META,"unit","domain","active_s","idle_s","transition_s","horizon_s"))
+    assert len(run_diag)==756
     write("frequency_residency",opp,(*META,"domain","opp_index","frequency_GHz","residency_s","active_s","idle_s","transition_s","horizon_s"))
     write("device_activity",units,(*META,"unit","domain","active_s","idle_s","transition_s","horizon_s"))
     write("typical_frequency",switch_trace,SWITCH_FIELDS)

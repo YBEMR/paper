@@ -5,6 +5,7 @@ import hashlib
 import json
 import sys
 import tarfile
+import time
 import zlib
 from bisect import bisect_right
 from collections import defaultdict
@@ -42,6 +43,27 @@ def sha(data):
 
 def key(row, column="arm"):
     return int(row["deadline_ms"]), row["case"], row[column]
+
+
+def record_resources(stage, action):
+    """Append one plotting or verification attempt, including attempts that stop early."""
+    start, cpu = time.perf_counter(), time.process_time()
+    entry = {"stage":stage, "passed":False}
+    try:
+        action()
+        entry["passed"] = True
+        if stage == "verify":
+            check = json.loads((OUT / "figures/verification.json").read_bytes())
+            entry["renderer_cpu_s"] = check["renderer_child_cpu_s"]
+    finally:
+        entry.update(cpu_s=time.process_time()-cpu, wall_s=time.perf_counter()-start)
+        path = OUT / "figures/resources.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        ledger = json.loads(path.read_bytes()) if path.exists() else {"formal_calls":0, "attempts":[]}
+        ledger["attempts"].append(entry)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_bytes((json.dumps(ledger,ensure_ascii=False,indent=2)+"\n").encode("utf8"))
+        temporary.replace(path)
 
 
 @dataclass

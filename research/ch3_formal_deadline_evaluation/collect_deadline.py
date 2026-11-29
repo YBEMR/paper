@@ -134,29 +134,30 @@ def main():
             stages[level]=collect_deadline(raw,level,Path(tmp),receipts,registered)
         merge_tables(stages,commit,registered)
     for pat in ("*.json","lanes/*.json","guards/**/*.json","preparation/*.json","formal/*/*.json","formal/*/*/*.json",
-                "input-check-*/*.json","input-check-*/guards/**/*.json",
-                "preflight-*/*.json","preflight-*/guards/**/*.json","preflight-*/admission/*/receipt.json",
-                "preflight-*/admission/*/stderr.log","preflight-*/admission/D*/NEUTRAL/*/receipt.json",
-                "preflight-*/admission/D*/NEUTRAL/*/stderr.log","preflight-*/admission/D*/NEUTRAL/*/binding.json"):
+                "input-check-*/*.json","input-check-*/guards/**/*.json","preflight-*/*.json","preflight-*/guards/**/*.json",
+                "preflight-*/admission/D*/NEUTRAL/*/receipt.json","preflight-*/admission/D*/NEUTRAL/*/stderr.log",
+                "preflight-*/admission/D*/NEUTRAL/*/binding.json","preflight-*/historical/D*/NEUTRAL/*/receipt.json",
+                "preflight-*/historical/D*/NEUTRAL/*/binding.json","preflight-*/historical/D*/NEUTRAL/*/stderr.log"):
         for p in raw.glob(pat):
             collect_formal.archive_file(p,OUT/"audit"/"batch"/(p.relative_to(raw).as_posix()+".gz"))
     resources=[]
-    for item in ("deadline_runtime","deadline_input_gate","deadline_physics","deadline_gate"):
-        if not (HERE/"config"/(item+".json")).is_file():
-            continue
-        report=read_json(HERE/"config"/(item+".json"))
-        resources.append(dict(stage=item,source="config/"+item+".json",total_cpu_s=report.get("cpu_s"),
-                              total_wall_s=report.get("wall_s"),observed_cpu_lower_bound_s=report.get("cpu_s"),
-                              accounting_note="after admission timer; separately metered" if item=="deadline_physics" else "separate process"))
-    for attempt in sorted(raw.glob("preflight-*")):
-        full=read_json(attempt/"admission.json") if (attempt/"admission.json").is_file() else {}
-        prep=read_json(attempt/"preparation_account.json") if (attempt/"preparation_account.json").is_file() else {}
-        recs=[read_json(p) for p in (attempt/"admission").glob("**/receipt.json")]
-        lower=prep.get("cpu_s",0)+sum(r["cpu_s"] for r in recs)
-        resources.append(dict(stage="neutral_admission",source=attempt.name,total_cpu_s=full.get("cpu_s"),
-                         total_wall_s=full.get("wall_s"),observed_cpu_lower_bound_s=lower,receipts=len(recs),
-                         passed=int(bool(full.get("passed")))))
-    write("preflight_resources",resources,("stage","source","total_cpu_s","total_wall_s","observed_cpu_lower_bound_s"))
+    runtime=HERE/"config/deadline_runtime.json"
+    if runtime.is_file():
+        report=read_json(runtime)
+        resources.append(dict(stage="runtime_identity",source="config/deadline_runtime.json",
+                              total_cpu_s=report["comparison"]["cpu_s"],total_wall_s=report["comparison"]["wall_s"],
+                              observed_cpu_lower_bound_s=report["comparison"]["cpu_s"],receipts=0,
+                              passed=int(report["comparison"]["passed"]),accounting_note="outer audit process timer"))
+    for stage,pattern in (("input_and_physics","input-check-*"),("neutral_admission","preflight-*")):
+        for attempt in sorted(raw.glob(pattern)):
+            whole=read_json(attempt/"account.json") if (attempt/"account.json").is_file() else {}
+            prep=read_json(attempt/"preparation_account.json") if (attempt/"preparation_account.json").is_file() else {}
+            recs=[read_json(p) for name in ("historical","admission") for p in (attempt/name).glob("**/receipt.json")]
+            lower=prep.get("cpu_s",0)+sum(r["cpu_s"] for r in recs)
+            resources.append(dict(stage=stage,source=attempt.name,total_cpu_s=whole.get("cpu_s"),
+                             total_wall_s=whole.get("wall_s"),observed_cpu_lower_bound_s=lower,receipts=len(recs),
+                             passed=int(not whole["error"]) if whole else None,accounting_note="process-tree total including preparation"))
+    write("preflight_resources",resources,("stage","source","total_cpu_s","total_wall_s","observed_cpu_lower_bound_s","receipts","passed"))
     children=resource.getrusage(resource.RUSAGE_CHILDREN)
     workers_cpu=children.ru_utime+children.ru_stime-children_before.ru_utime-children_before.ru_stime
     totals=dict(started=len(receipts),registered=756,nominal_core_seconds=45360,formal=formal,

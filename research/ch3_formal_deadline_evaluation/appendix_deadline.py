@@ -25,9 +25,9 @@ def main():
     sub={(r["other"],int(r["deadline_ms"])):r for r in data("fixed_pair_savings")}
     grid(lines,["基线","三期限共同/12","流编号",*[f"{level} ms 节能率 %" for level in LEVELS]],
         [(a,sub[a,200]["n"],sub[a,200]["cases"] or "—",*[fmt(sub[a,p]["mean_saving_pct"]) for p in LEVELS]) for a in ARMS[1:]])
-    lines.extend(["## 同法跨期限变化","总能耗为包含 401 ms 尾段的整机积分。单请求能耗为总能耗乘 1000 后除以该期限的实际请求数。较高期限相对较低期限的变化率分别对两种能耗口径计算。"])
-    grid(lines,["方法","严→宽 ms","共同流数","共同流","总能耗均变 %","单请求均变 %","仅低/仅高/均未可靠"],
-        [(r["arm"],r["low_ms"]+"→"+r["high_ms"],r["n"],r["cases"] or "—",fmt(r["mean_change_pct"]),fmt(r["mean_per_request_change_pct"]),
+    lines.extend(["## 同法跨期限变化","总能耗为包含 401 ms 尾段的整机积分。单请求能耗为总能耗乘 1000 后除以该期限的实际请求数。从较严期限放宽后，逐流能耗变化率用（宽期限−严期限）/严期限，改善率取相反数，正改善表示节能。表中两次百分比均先作同流配对再等权平均。"])
+    grid(lines,["方法","严→宽 ms","共同流数","共同流","总能耗改善 %","总能耗变化 %","单请求变化 %","仅低/仅高/均未可靠"],
+        [(r["arm"],r["low_ms"]+"→"+r["high_ms"],r["n"],r["cases"] or "—",fmt(r["mean_improvement_pct"]),fmt(r["mean_change_pct"]),fmt(r["mean_per_request_change_pct"]),
           "/".join(r[n] for n in ("low_only","high_only","neither"))) for r in data("deadline_comparisons")])
     fixed={(r["arm"],int(r["deadline_ms"])):r for r in data("fixed_deadline_energy")}
     grid(lines,["方法","三期限共同流","流编号",*[f"{level} ms J / mJ每请求" for level in LEVELS]],
@@ -52,6 +52,7 @@ def main():
     grid(lines,["期限 ms","方法","成功运行","最高温度上界 °C","最小热余量 °C","最小期限余量 ms"],counts)
     grid(lines,["期限 ms","方法","失败候选状态","唯一运行内排程","交付数","涉及运行","最高上界 °C"],
         [(r["deadline_ms"],r["arm"],r["status"],r["unique_run_plan"],r["deliveries"],r["distinct_cells"],fmt(r["max_peak_upper_C"])) for r in data("candidate_status") if int(r["deliveries"])])
+    lines.append("候选超期根据真实请求绝对期限和实际完成时刻计算。60 秒求解截止、排程构造未完成、无法形成完整认证的候选单独计数；后两者没有可测的请求超期幅度。[违约及构造失败统计](results/tables/deadline_violation_summary.csv)")
     lines.extend(["设备频率由完整排程证书中的频域切换及冻结档位表复原。按包含尾段的全时域计算驻留平均频率，切换期间保持上一档至切换完成。CPU 两核共享同一调频域。下表给出典型流的本文代表排程；全部方法和流的每档驻留秒数见频率表。"])
     fq={(int(r["deadline_ms"]),r["case"],r["arm"],r["domain"]):r for r in data("frequency_residency")}
     grid(lines,["期限 ms","流","CPU 平均 GHz","GPU 平均 GHz","NPU 平均 GHz","CPU/GPU/NPU 切换次数"],
@@ -94,10 +95,10 @@ def main():
        ("deadline_pairs","同法跨期限逐流能耗变化"),("deadline_components","同法跨期限的总量与单位请求分项差额"),
        ("frequency_residency","全部实际代表排程每域各频档驻留"),("constraints","代表排程约束压力"),
        ("safe_peaks","成功排程"),("failed_candidates","失败候选"),("snapshots","计时截面"),("stage_ledger","互斥阶段开销"),
-       ("failures","失败诊断"),("preflight_resources","预检资源")):
+       ("deadline_violation_summary","请求违约、热超限与未完成构造"),("failures","各次失败诊断"),("preflight_resources","预检资源")):
         lines.append(f"- [{title}](results/tables/{n}.csv)")
     lines.extend(["","[排程和物理证据](results/physical) · [完整核验](results/verification.json)"])
-    lines.extend(["","[代表排程请求级响应与等待](results/tables/request_metrics.csv.gz) · [典型任务流逐阶段时序](results/tables/typical_stages.csv.gz) · [固定样本行为比较](results/tables/fixed_behavior.csv)"])
+    lines.extend(["","[全部成功运行的请求级响应与等待](results/tables/run_request_metrics.csv.gz) · [全部运行实时性和调度行为](results/tables/run_constraints.csv) · [各次设备频档](results/tables/run_frequency_residency.csv) · [代表排程请求级响应与等待](results/tables/request_metrics.csv.gz) · [典型任务流逐阶段时序](results/tables/typical_stages.csv.gz) · [固定样本行为比较](results/tables/fixed_behavior.csv)"])
     (HERE/"APPENDIX_zh.md").write_text("\n".join(lines)+"\n",encoding="utf8")
 
 

@@ -438,4 +438,6 @@ def main():
 
 
 
-if __name__=="__main__":main()
+if __name__=="__main__":
+    from figure_deadline_data import record_resources
+    record_resources("draw", main)

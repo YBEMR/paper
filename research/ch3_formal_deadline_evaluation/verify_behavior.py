@@ -79,5 +79,43 @@ def verify_behavior():
         values=[float(s["mean_deadline_slack_ms"]) for k,s in constraints.items() if k[0]==int(r["deadline_ms"]) and k[1] in caseset and k[2]==r["arm"]]
         if values:near(r["mean_deadline_slack_ms"],mean(values))
         else:assert not r["mean_deadline_slack_ms"]
-    return dict(verified_request_rows=sum(map(len,group.values())),verified_typical_stage_rows=sum(map(len,stages.values())),
+    run_constraints={(int(r["deadline_ms"]),r["case"],r["arm"],int(r["rep"])):r for r in data("run_constraints")}
+    run_census={(int(r["deadline_ms"]),r["case"],r["arm"],int(r["rep"])):r for r in data("census")}
+    assert set(run_constraints)==set(run_census) and len(run_constraints)==756
+    per_run=defaultdict(list)
+    with gzip.open(TABLES/"run_request_metrics.csv.gz","rt",encoding="utf8",newline="") as f:
+        for r in csv.DictReader(f):
+            k=(int(r["deadline_ms"]),r["case"],r["arm"],int(r["rep"]))
+            assert run_constraints[k]["plan"]==r["plan"] and int(r["request_id"])==len(per_run[k])
+            row=actual_requests[k[:2]][int(r["request_id"])]
+            finish=float(r["finish_ms"])
+            response=float(r["response_ms"]);slack=float(r["slack_ms"]);wait=float(r["waiting_ms"])
+            near(float(Fraction(row["release_ms"]))+response,finish)
+            near(float(Fraction(row["deadline_ms"]))-finish,slack)
+            near(response,wait+float(r["service_ms"]))
+            assert 0<=slack<=k[0] and 0<=wait<=response
+            per_run[k].append((response,slack,wait,r["inference_device"],finish))
+    for k,r in run_constraints.items():
+        assert r["state"]==run_census[k]["state"] and bool(int(r["has_safe"]))==(k in per_run)
+        if k not in per_run:
+            assert not r.get("plan") and not r.get("min_deadline_slack_ms")
+            continue
+        vals=per_run[k]
+        assert len(vals)==int(r["requests"])
+        res,slack,wait,devices,finish=zip(*vals)
+        near(r["min_deadline_slack_ms"],min(slack));near(r["mean_deadline_slack_ms"],mean(slack))
+        near(r["median_deadline_slack_ms"],median(slack));near(r["mean_response_ms"],mean(res))
+        near(r["mean_wait_ms"],mean(wait));near(r["last_finish_ms"],max(finish))
+        assert int(r["gpu_requests"])==devices.count("gpu") and int(r["npu_requests"])==devices.count("npu")
+        selected=group.get((k[0],k[1],k[2],r["plan"]))
+        if selected is not None:assert selected==vals
+    run_freq=data("run_frequency_residency")
+    run_units=data("run_device_activity")
+    assert len(run_freq)==16*len(per_run) and len(run_units)==4*len(per_run)
+    for r in run_freq:
+        near(r["residency_s"],sum(float(r[m]) for m in ("active_s","idle_s","transition_s")))
+    for r in run_units:
+        near(r["horizon_s"],sum(float(r[m]) for m in ("active_s","idle_s","transition_s")))
+    return dict(verified_run_request_rows=sum(map(len,per_run.values())),verified_run_schedules=len(per_run),
+                verified_run_opp_rows=len(run_freq),verified_request_rows=sum(map(len,group.values())),verified_typical_stage_rows=sum(map(len,stages.values())),
                 verified_device_rows=4*len(group),fixed_behavior_rows=len(data("fixed_behavior")))

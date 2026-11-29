@@ -59,8 +59,7 @@ def main():
                               median_J=median(vals) if vals else None,
                               mean_mJ_per_request=mean(per_req) if per_req else None))
         for lo,hi in combinations(LEVELS,2):
-            permitted=True
-            both=valid[lo]&valid[hi] if permitted else set()
+            both=valid[lo]&valid[hi]
             changes=[]
             fixed_vals=[]
             for c in codes:
@@ -71,7 +70,7 @@ def main():
                 one=dict(arm=a,low_ms=lo,high_ms=hi,case=c,low_reliable=x["reliable"],high_reliable=y["reliable"],
                          paired=int(c in both),fixed_three=int(c in common_all),J_low=x["J"],J_high=y["J"],
                          low_mJ_per_request=x["mJ_per_request"],high_mJ_per_request=y["mJ_per_request"],
-                         difference_J=delta,change_pct=change,improvement_pct=-change if change is not None else None,per_request_change_pct=unit_delta,comparison_eligible=int(permitted))
+                         difference_J=delta,change_pct=change,improvement_pct=-change if change is not None else None,per_request_change_pct=unit_delta,comparison_eligible=1)
                 deadline_pairs.append(one)
                 if change is not None:
                     changes.append(change)
@@ -81,7 +80,7 @@ def main():
                 if int(x["reliable"])!=int(y["reliable"]):
                     reasons_changed.append(dict(arm=a,case=c,low_ms=lo,high_ms=hi,low_safe=x["safe"],high_safe=y["safe"],
                                                 low_reliable=x["reliable"],high_reliable=y["reliable"]))
-            base=dict(arm=a,low_ms=lo,high_ms=hi,n=len(both),cases=joined(both),comparison_eligible=int(permitted),
+            base=dict(arm=a,low_ms=lo,high_ms=hi,n=len(both),cases=joined(both),comparison_eligible=1,
                       low_only=len(valid[lo]-valid[hi]),high_only=len(valid[hi]-valid[lo]),neither=12-len(valid[lo]|valid[hi]))
             per_req=[r["per_request_change_pct"] for r in deadline_pairs if r["low_ms"]==lo and r["high_ms"]==hi and r["arm"]==a and r["paired"]]
             fixed_req=[r["per_request_change_pct"] for r in fixed_changes if r["low_ms"]==lo and r["high_ms"]==hi and r["arm"]==a]
@@ -151,6 +150,20 @@ def main():
                               max_peak_upper_C=max((float(r["peak_C"]) for r in block),default=None),
                               max_excess_over_80_C=max((float(r["thermal_excess_C"]) for r in block),default=None)))
     write("candidate_status",counts,("deadline_ms","arm","status","unique_run_plan"))
+    rejection_data=[]
+    for t in LEVELS:
+        for arm in ARMS:
+            endpoints=[r for r in failures if int(r["deadline_ms"])==t and r["arm"]==arm]
+            finishes=[r for r in cells if int(r["deadline_ms"])==t and r["arm"]==arm and not int(r["safe"])]
+            late=[r for r in endpoints if float(r["deadline_excess_ms"])>0]
+            excess=[r for r in endpoints if float(r["thermal_excess_C"])>0]
+            rejection_data.append(dict(deadline_ms=t,arm=arm,failed_runs=len(finishes),
+                  runs_without_any_delivered_certificate=sum(int(r["certs"])==0 for r in finishes),
+                  runs_at_solver_wall=sum(r["stop"]=="wall" for r in finishes),
+                  task_timing_construction_failed=sum(r["outcome"]=="task timing construction failed" for r in finishes),
+                  certified_late_run_plans=len(late),max_certified_deadline_excess_ms=max((float(r["deadline_excess_ms"]) for r in late),default=None),
+                  certified_overtemperature_run_plans=len(excess),max_certified_thermal_excess_C=max((float(r["thermal_excess_C"]) for r in excess),default=None)))
+    write("deadline_violation_summary",rejection_data,("deadline_ms","arm","failed_runs","certified_late_run_plans"))
     reps={(int(r["deadline_ms"]),r["case"],r["arm"]):r for r in data("representatives")}
     components=[]
     for row in deadline_pairs:

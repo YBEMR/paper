@@ -3,7 +3,10 @@ import argparse
 import gzip
 import io
 import json
+import os
 import shutil
+import subprocess
+import tempfile
 from collections import Counter, defaultdict, deque
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -167,10 +170,28 @@ def archive_flow(job):
     return code
 
 
+def numeric_cache(raw,source):
+    override=os.environ.get("ABLATION_STATS_CACHE")
+    if override:
+        return Path(override)
+    location=Path(tempfile.gettempdir())
+    # On WSL the .vhdx and the paper workspace can share a nearly full physical
+    # disk. Keep transient per-flow JSON on the Windows user's normal temp volume.
+    if os.environ.get("WSL_DISTRO_NAME") and shutil.which("cmd.exe") and shutil.which("wslpath"):
+        result=subprocess.run(["cmd.exe","/d","/c","echo","%TEMP%"],cwd="/mnt/c",capture_output=True)
+        if result.returncode==0:
+            windows_temp=result.stdout.decode(errors="replace").strip()
+            mapped=subprocess.run(["wslpath","-u",windows_temp],capture_output=True,text=True)
+            if mapped.returncode==0 and Path(mapped.stdout.strip()).is_dir():
+                location=Path(mapped.stdout.strip())
+    token=digest((str(raw.resolve())+":"+str(source)).encode())[:16]
+    return location/("ch3-ablation-numerics-"+token)
+
+
 def collect(raw, workers):
     account=read_json(raw/"formal_account.json")
-    cache=raw/"offline-ablation-v1"
-    cache.mkdir(exist_ok=True)
+    cache=numeric_cache(raw,account.get("source"))
+    cache.mkdir(exist_ok=True,parents=True)
     merged={name:[] for name in FIELDS}
     jobs=[(raw,cache,obj,account.get("source")) for obj in CASES]
     with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -191,6 +212,9 @@ def collect(raw, workers):
                     "preflight-*/admission/*/*.log","preflight-*/admission/*/*.jsonl",
                     "preflight-*/admission/*/map*/events.jsonl"):
         for p in sorted(raw.glob(pattern)):
+            pack_file(p,OUT/"audit"/"batch"/(p.relative_to(raw).as_posix()+".gz"))
+    for p in sorted((raw/"supervision").rglob("*")):
+        if p.is_file():
             pack_file(p,OUT/"audit"/"batch"/(p.relative_to(raw).as_posix()+".gz"))
 
 

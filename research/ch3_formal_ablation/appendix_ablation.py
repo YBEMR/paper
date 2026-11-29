@@ -76,7 +76,7 @@ def main():
     common=[r for r in matches if int(r["common_start"])]
     outputs=[r for r in common if int(r["paired_safe_outputs"])]
     opportunities=read("fourth_opportunity")
-    doc.append(f"在相同流和重复中，热目标与参考温度目标匹配了 {len(common)} 份相同的初始排程、频档与轨迹；两边均交付安全调频候选的有 {len(outputs)} 份，覆盖 {len(set(r['case'] for r in outputs))} 条流。观测到 {len(opportunities)} 次超温提名，其中仅安全映射对照实际交付了被替换映射优化结果的有 {sum(int(r['displaced_observed']) for r in opportunities)} 次。逐项证据见 `matched_starts.csv`、`fourth_opportunity.csv`。同一排程跨重复再次出现时，仍按运行事件登记。")
+    doc.append(f"在相同流和重复中，热目标与参考温度目标匹配了 {len(common)} 份相同的初始排程、频档与轨迹。两边均交付安全调频候选的有 {len(outputs)} 份，覆盖 {len(set(r['case'] for r in outputs))} 条流。完整组观测到 {len(opportunities)} 次超温提名，其中仅安全映射对照实际交付了被替换映射优化结果的有 {sum(int(r['displaced_observed']) for r in opportunities)} 次。逐项证据见 `matched_starts.csv`、`fourth_opportunity.csv`。同一排程跨重复再次出现时，仍按运行事件登记。")
     if outputs:
         vals=[float(r["output_saving_pct"]) for r in outputs]
         doc.append(f"条件于双方均返回安全候选，按匹配事件汇总，热目标相对非热目标的实际候选能耗平均收益为 {f(mean(vals))}%，中位 {f(median(vals))}%，范围 {f(min(vals))}% 至 {f(max(vals))}%。")
@@ -110,6 +110,10 @@ def main():
         "## 核验与资源账本","",
         f"名义预算 {budget['nominal_core_seconds']:,} 核秒，已签发 {f(budget['issued_s'],0)} 核秒，单元墙钟计费 {f(budget['charged_s'],3)} 秒，逐单元 CPU 合计 {f(budget['unit_cpu_s'],3)} 核秒。正式监管器总 CPU 为 {f(budget['formal']['cpu_s'],3)} 核秒，并行运行历时 {f(budget['formal']['elapsed_parallel_s'],3)} 秒。进程准备、历次中性尝试和离线加工分别列在 `budget.json`、`preflight_resources.csv` 和 `offline_ledger.csv`。","",
         f"逐流归档回读了 {verify['unique_physical_plans']:,} 个不同排程和 {verify['certificate_byte_variants']:,} 版证书原始字节，对每条轨迹按块重组后重算原数组 SHA-256。独立复核了 {verify['eligible_deliveries']:,} 次有效证书交付、{verify['incumbent_steps']:,} 个在位解台阶和 {verify['snapshots']:,} 个预算截面。同一原生路径的相同排程重复获得认证时，保留每条交付事件和路径封口后可取得的证书字节。完整诊断保留在 `results/audit`，恢复工具为 `restore_ablation.py`。",""])
+    measured=[float(r["cpu_s"]) for r in cells]
+    if measured:
+        excess=budget["formal"]["cpu_s"]-budget["nominal_core_seconds"]
+        doc.extend([f"单元回执中 {sum(v>60. for v in measured)}/{len(measured)} 个 CPU 读数超过 60 秒，最高 {f(max(measured),3)} 核秒。正式监督树 CPU 实测与名义预算之差为 {excess:+.3f} 核秒。冻结入口 `run_formal.monitored` 向监督器传入 60 秒墙钟及无限 CPU 额度。`control.spent` 累加当前进程与已回收子进程的内核用户和系统 CPU 时间。证书接纳使用写后墙钟截止。现有记录没有将两种读数之差分解到各项主机开销。",""])
     (HERE/"APPENDIX_zh.md").write_text("\n".join(doc),encoding="utf8")
 
 

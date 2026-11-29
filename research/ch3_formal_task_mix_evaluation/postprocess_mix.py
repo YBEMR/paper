@@ -17,7 +17,7 @@ def main():
         parser.error("formal run is still open")
     cost={}
     for name,extra in (("collect_mix.py",[str(args.raw_root)]),("analyze_mix.py",[]),
-                       ("schedule_diagnostics.py",[]),("summarize_devices.py",[]),("verify_mix.py",[]),("appendix_mix.py",[])):
+                       ("schedule_diagnostics.py",[]),("summarize_devices.py",[]),("verify_mix.py",[]),("appendix_mix.py",[]),("report_mix.py",[])):
         before=resource.getrusage(resource.RUSAGE_CHILDREN)
         start=time.perf_counter()
         subprocess.run([sys.executable,"-Bu",str(HERE/name),*extra],check=True)

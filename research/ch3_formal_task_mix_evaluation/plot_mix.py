@@ -1,4 +1,4 @@
-"""Recreate the eight bilingual load-study figure series from closed, verified evidence."""
+"""Recreate the ten bilingual task-mix figure series from closed, verified evidence."""
 import csv
 import itertools
 import json

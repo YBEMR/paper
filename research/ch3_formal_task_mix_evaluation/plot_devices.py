@@ -54,7 +54,7 @@ def device_figures(p):
         fig,axes=plt.subplots(2,1,figsize=(WIDTH,4.6),layout="constrained")
         for ax,col,scale,label in zip(axes,("busy_s","utilization"),(1,100),
                 (p.tr("有效计算时间（s）","Busy time (s)"),p.tr("利用率（%）","Utilization (%)"))):
-            labels(ax);ax.set_ylabel(label);ax.set_ylim(bottom=0)
+            labels(ax);ax.set_ylabel(label)
             if col=="utilization":ax.set_ylim(0,100)
             for i,t in enumerate(LEVELS):
                 for j,m in enumerate(METHODS):
@@ -63,6 +63,10 @@ def device_figures(p):
                         ax.plot(x,.035,"x",transform=ax.get_xaxis_transform(),color=".25");continue
                     for z,(dev,co,h) in enumerate(zip(DEVICES,COLORS,HATCHES)):
                         ax.bar(x+(z-.5)*.14,values(activity,t,m,(dev,),col,scale),width=.135,color=co,hatch=h,edgecolor=".25",linewidth=.55)
+            if col=="busy_s":
+                top=max((bar.get_height() for bar in ax.patches),default=1.0)
+                ax.set_ylim(0,max(1.0,top*1.06))
+                assert all(bar.get_height()<=ax.get_ylim()[1] for bar in ax.patches)
         axes[0].set_title(tag,loc="left",pad=15)
         p.legend(fig,legend,2);p.save(fig,"05_device_load_"+case)
         fig,axes=plt.subplots(3,2,figsize=(WIDTH,5.45),layout="constrained")
@@ -75,7 +79,8 @@ def device_figures(p):
                         for opp in levels:
                             matrix[k,opp]=100*mean(float(freqs[(t,c,m),dom,opp]["residency_s"])/float(freqs[(t,c,m),dom,opp]["horizon_s"]) for c in cs)
                         assert abs(sum(matrix[k])-100)<1e-6
-                im=ax.imshow(matrix,aspect="auto",cmap="Blues",vmin=0,vmax=100,interpolation="nearest")
+                im=ax.pcolormesh(np.arange(n+1)-.5,np.arange(4)-.5,matrix,shading="flat",cmap="Blues",vmin=0,vmax=100,rasterized=False)
+                ax.set_ylim(2.5,-.5)
                 for k,t in enumerate(LEVELS):
                     if not selected(t,m):ax.text((n-1)/2,k,"×",ha="center",va="center",color=".3")
                 ax.set_xticks(list(levels),list(levels));ax.set_yticks(range(3),["30%","50%","70%"])
@@ -84,6 +89,7 @@ def device_figures(p):
                 if i==2:ax.set_xlabel(p.tr("频档编号","Frequency index"))
                 ax.grid(False)
         fig.suptitle(tag)
-        fig.colorbar(im,ax=axes.ravel().tolist(),orientation="horizontal",shrink=.7,aspect=40,
+        colorbar=fig.colorbar(im,ax=axes.ravel().tolist(),orientation="horizontal",shrink=.7,aspect=40,
                      label=p.tr("频档驻留比例（%）","Frequency residency (%)"))
+        colorbar.solids.set_rasterized(False)
         p.save(fig,"06_frequency_"+case)

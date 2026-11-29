@@ -32,6 +32,8 @@ PYTHONPATH="$FAST_SCRATCH/site" "$PY" -Bu archive_neutral.py "$WARM_ROOT"
 bash run_mix.sh formal --freeze "$(git rev-parse HEAD)"
 ```
 
+本次正式运行的输入冻结提交为 `c02cb8ce605f844657ac3cef624a874f33259806`，运行器和预检证据冻结提交为 `b1be25a65743ae05f1315bab364d990733705d11`。封账批次对应的启动命令为 `bash run_mix.sh formal --freeze b1be25a65743ae05f1315bab364d990733705d11`。已发表结果可直接按下节复核。
+
 ## 已发表结果的复核
 
 在本实验目录执行 `sha256sum -c SHA256SUMS`。离线程序从排程、压缩轨迹、证书及写盘后交付时刻回读。全部新比例使用同一批次的数据。按时交付 SAFE 且满足实时性和物理认证要求的排程才具有合法能耗。每条流至少两次安全成功才纳入可靠配对。单温限时搜索失败保留原始原因。

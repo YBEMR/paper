@@ -1,6 +1,7 @@
 """Registered endpoints and offline I/O for the nine-arm ablation."""
 import csv
 import hashlib
+from importlib.util import find_spec
 import json
 import sys
 from pathlib import Path
@@ -9,6 +10,10 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE / "results"
 TABLES = OUT / "tables"
 PRIOR = HERE.parent / "ch3_formal_energy_evaluation"
+# The frozen portable Python stores its NumPy distribution in a sibling site directory.
+portable_site = Path(sys.prefix).parent / "site"
+if find_spec("numpy") is None and (portable_site / "numpy").is_dir():
+    sys.path.insert(0, str(portable_site))
 sys.path.insert(0, str(PRIOR))
 from formal_data import CASES, PARTS, PEAKS, POINT, REG, TIMES, digest, dump, read_json, records
 

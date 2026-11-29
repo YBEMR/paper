@@ -1,5 +1,6 @@
 """Trace map selection, physical outcomes, and strict common-start comparisons."""
 from collections import defaultdict
+from statistics import mean,median
 from ablation_data import CASES, OUT, change, interval_outcome, read, records, unit, write
 
 
@@ -100,6 +101,7 @@ def extract(cell, events):
             hot_recovered=int(source=="HOT" and bool(actual)),local_safe_J=local.get("J"),
             local_safe_lo=local.get("lo"),local_safe_hi=local.get("hi"),local_safe_plan=local.get("plan"),
             certified_result_J=actual.get("J"),certified_result_plan=actual.get("plan"),
+            certified_result_lo=actual.get("lo"),certified_result_hi=actual.get("hi"),
             local_improved=int(source=="SAFE" and bool(local) and float(local["hi"])<float(seed["lo"])),
             local_saving_pct=change(local["J"],seed["J"]) if source=="SAFE" and local else None,
             mapping_preserved=int(bool(local_ledger)) if local_ledger else None,
@@ -123,8 +125,9 @@ def extract(cell, events):
     return forecasts,stat,attempts
 
 
-def matches(forecasts):
+def matches(forecasts,stage_rows=()):
     selections=groups(forecasts)
+    pre={unit(r):r for r in stage_rows}
     result,costs=[],[]
     for obj in CASES:
         c=obj["id"]
@@ -143,11 +146,17 @@ def matches(forecasts):
                     seed_trace_sha256=ident[1] if ident else None,device_map_sha256=ident[2] if ident else None,
                     seed_frequency_sha256=ident[3] if ident else None,common_start=int(common),
                     retained_rank=a.get("rank"),removed_rank=b.get("rank"),
+                    retained_seed_delivered_in_time=a.get("seed_delivered_in_time"),
+                    removed_seed_delivered_in_time=b.get("seed_delivered_in_time"),
                     retained_completed=a.get("completed"),removed_completed=b.get("completed"),
                     retained_safe_certified=a.get("safe_certified"),removed_safe_certified=b.get("safe_certified"),
                     paired_safe_outputs=int(comparable),retained_local_J=a.get("local_safe_J"),
                     removed_local_J=b.get("local_safe_J"),retained_result_J=a.get("certified_result_J"),
                     removed_result_J=b.get("certified_result_J"),
+                    retained_result_lo=a.get("certified_result_lo"),retained_result_hi=a.get("certified_result_hi"),
+                    removed_result_lo=b.get("certified_result_lo"),removed_result_hi=b.get("certified_result_hi"),
+                    output_interval_result=interval_outcome({"lo":a["certified_result_lo"],"hi":a["certified_result_hi"]},
+                        {"lo":b["certified_result_lo"],"hi":b["certified_result_hi"]}) if comparable else None,
                     local_saving_pct=change(a["local_safe_J"],b["local_safe_J"]) if comparable else None,
                     output_saving_pct=change(a["certified_result_J"],b["certified_result_J"]) if comparable else None,
                     reason=("two delivered SAFE proposals" if comparable else "common start, missing paired SAFE proposal"
@@ -157,11 +166,25 @@ def matches(forecasts):
                 fourth=next((r for r in safe_only if r["seed_plan"]==hot["displaced_safe_plan"]),{})
                 observed=bool(fourth and fourth["certified_result_plan"])
                 both=bool(observed and hot["certified_result_plan"])
+                alternatives=[dict(local_safe_J=r["certified_result_J"],local_safe_lo=r["certified_result_lo"],
+                                   local_safe_hi=r["certified_result_hi"]) for r in safe_only
+                              if r["rank"]!=fourth.get("rank") and r["certified_result_plan"]]
+                safe_pre=pre.get((c,"Safe-Maps-Only",rep),{})
+                if safe_pre.get("pre_plan"):
+                    alternatives.append(dict(local_safe_J=safe_pre["pre_J"],local_safe_lo=safe_pre["pre_lo"],
+                                             local_safe_hi=safe_pre["pre_hi"]))
+                reference=min(alternatives,key=lambda p:float(p["local_safe_J"])) if alternatives else {}
                 costs.append(dict(case=c,rep=rep,hot_seed=hot["seed_plan"],displaced_safe_plan=hot["displaced_safe_plan"],
                     safe_only_rank=fourth.get("rank"),safe_only_started=fourth.get("started"),
                     safe_only_completed=fourth.get("completed"),safe_only_matched=int(bool(fourth)),
                     displaced_observed=int(observed),hot_recovered=hot["hot_recovered"],
                     displaced_local_J=fourth.get("local_safe_J") if observed else None,hot_local_J=hot["local_safe_J"],
+                    safe_only_best_without_fourth_refinement_J=reference.get("local_safe_J") if observed else None,
+                    displaced_improved_safe_only_incumbent=int(float(fourth["local_safe_hi"])<float(reference["local_safe_lo"]))
+                        if observed and reference else None,
+                    displaced_incremental_J=max(0.,float(reference["local_safe_J"])-float(fourth["local_safe_J"]))
+                        if observed and reference and float(fourth["local_safe_hi"])<float(reference["local_safe_lo"])
+                        else 0. if observed and reference else None,
                     hot_vs_displaced_saving_pct=change(hot["local_safe_J"],fourth["local_safe_J"]) if both else None))
     return result,costs
 
@@ -177,8 +200,18 @@ def main():
     write("nominations",maps,("case","arm","rep","rank","seed_plan","started","completed","hot_recovered","won"))
     write("map_cells",stats,("case","arm","rep","nominated","started","completed","hot_nominated","hot_recovered"))
     write("dp_attempts",attempts,("case","arm","rep","rank","seed_plan","reserve_ticks","thermal","begin_t","end_t","completed"))
-    common,costs=matches(maps)
+    common,costs=matches(maps,read("stages"))
     write("matched_starts",common)
+    flows=[]
+    for obj in CASES:
+        same=[m for m in common if m["case"]==obj["id"] and m["common_start"]]
+        safe=[m for m in same if m["paired_safe_outputs"]]
+        rep_means=[mean(m["output_saving_pct"] for m in safe if m["rep"]==rep) for rep in (1,2,3)
+                   if any(m["rep"]==rep for m in safe)]
+        flows.append(dict(case=obj["id"],matched_seeds=len(same),paired_safe_outputs=len(safe),
+            distinct_safe_initial_plans=len({m["seed_plan"] for m in safe}),observed_repeats=len(rep_means),
+            median_over_repeat_mean_saving_pct=median(rep_means) if rep_means else None))
+    write("matched_flow_effects",flows)
     write("fourth_opportunity",costs,("case","rep","hot_seed","displaced_safe_plan","safe_only_matched",
                                       "displaced_observed","hot_recovered","hot_vs_displaced_saving_pct"))
 

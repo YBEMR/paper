@@ -138,6 +138,7 @@ def archive_flow(job):
             return code
     assert file_hash(REG / "inputs" / obj["input"]) == obj["input_sha256"]
     physical = PhysicalArchive(physical_folder)
+    assert physical.initial_C == read_json(HERE/"config/ablation_runtime.json")["runtime"]["initial_C"]
     rows = {name: [] for name in FIELDS}
     files = sorted((raw/"formal"/code).glob("*/receipt.json"),key=lambda p:read_json(p)["order"])
     prev, cores, orders = 0.,set(),set()
@@ -186,8 +187,9 @@ def collect(raw, workers):
     write("unstarted",missing,("case","arm","rep","reason"))
     assert len(keys)==len(merged["cells"]) and len(keys)+len(missing)==324
     for pattern in ("*.json","guards/**/*.json","lanes/*.json","preparation/*.json","formal/*/*.json",
-                    "preflight-*/*.json","preflight-*/guards/**/*.json","preflight-*/admission/**/receipt.json",
-                    "preflight-*/admission/**/stderr.log"):
+                    "preflight-*/*.json","preflight-*/guards/**/*.json","preflight-*/admission/*/receipt.json",
+                    "preflight-*/admission/*/*.log","preflight-*/admission/*/*.jsonl",
+                    "preflight-*/admission/*/map*/events.jsonl"):
         for p in sorted(raw.glob(pattern)):
             pack_file(p,OUT/"audit"/"batch"/(p.relative_to(raw).as_posix()+".gz"))
 

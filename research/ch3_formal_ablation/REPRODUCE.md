@@ -48,3 +48,5 @@ python verify_historical_nomination.py
 初次固定池预检因独立脚本的 NumPy 搜索路径退出。随后两次检查发现，去重等价排程可能保留不同的名义频档动作，且保留函数需要从实际窗口构造模块解析。最终通过的中性核查使用 51.357 CPU 秒、149.777 墙钟秒，包含冻结环境预热。此前尝试没有完整资源回执，均未执行正式求解。历史提名回读使用冻结档案和认证轨迹，重建三组提名身份并查验历史恢复排程。[固定池](config/candidate_pools.json) · [历史回读](config/historical_hot_witness/verification.json)
 
 本批次采用 [e632424b](https://github.com/YBEMR/paper/commit/e632424bc04dba957ce505c2dee7a353f715e8b0) 的干预代码和准入快照。九组真实中性入口共用本批冻结模型，使用 535.581 CPU 秒和 244.852 墙钟秒（含公共预热）。[干预身份清单](config/interventions.json) · [中性入口准入](config/admission.json)
+
+集中映射另用 138 个已登记窗口的两种真实类型到达序列，穷举两个配额维度和 30 个设备频档对。100,860 个组合全部保留类型配额及频档，100,620 个组合改变了具体位置。第一次检查因写错登记窗口总数在末尾退出，修正总数后全量检查通过。该核验只执行映射函数。[集中映射核验](config/clustered_assignment.json) · [核验代码](verify_clustered.py)

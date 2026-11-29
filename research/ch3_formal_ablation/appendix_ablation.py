@@ -56,6 +56,9 @@ def main():
           f(r["last_median_s"],3)) for r in flow])
     doc.append("## 同次运行的全局调频贡献")
     full=[r for r in stages if r["arm"]=="Full"]
+    table(doc,["组别","取得搜索安全解","严格改善","最终沿用同一排程","可靠配对流","逐流等权收益均值 %","改善重复的均值 %"],
+          [(r["arm"],r["prepost_safe"],r["improved"],r["same_plan"],r["flow_coverage"],
+            f(r["mean_paired_flow_saving_pct"]),f(r["mean_saving_if_improved_pct"])) for r in read("stage_summary")])
     table(doc,["流","重复","调频前 J","最终 J","改善 %","严格改善","最终交付阶段"],
           [(r["case"],r["rep"],f(r["pre_J"]),f(r["post_J"]),f(r["saving_pct"]),r["improvement"] or "—",
             r["final_stage"] or "—") for r in sorted(full,key=lambda x:(x["case"],int(x["rep"])))])
@@ -77,6 +80,9 @@ def main():
     if outputs:
         vals=[float(r["output_saving_pct"]) for r in outputs]
         doc.append(f"条件于双方均返回安全候选，按匹配事件汇总，热目标相对非热目标的实际候选能耗平均收益为 {f(mean(vals))}%，中位 {f(median(vals))}%，范围 {f(min(vals))}% 至 {f(max(vals))}%。")
+        table(doc,["流","初解匹配","双侧安全交付","不同初解","有可比输出的重复数","重复内均值的中位收益 %"],
+              [(r["case"],r["matched_seeds"],r["paired_safe_outputs"],r["distinct_safe_initial_plans"],
+                r["observed_repeats"],f(r["median_over_repeat_mean_saving_pct"])) for r in read("matched_flow_effects")])
     doc.append("## 候选、认证与分阶段耗时")
     table(doc,["组别","配额名额","重复","时序不合法","时序合法","完整认证","超温","定义域外","最大超温 °C"],
           [(a,*(sum(int(r[k]) for r in candidates if r["arm"]==a) for k in
@@ -86,10 +92,24 @@ def main():
     table(doc,["组别","构造 s","排序保留 s","认证写盘 s","调频求解 s","筛选 s","交接 s","初始化 s","其余 s","合计 s"],
           [(r["arm"],*(f(r[k],2) for k in ("construct","sort_retain","cert_and_write","dp","selection","handoff",
                                             "instance","other","charged_s"))) for r in read("stage_totals")])
+    runtime={(r["mechanism"],r["metric"]):r for r in read("runtime_comparisons")}
+    doc.append("下表先计算同流同重复的“移除组时间减保留组时间”，再对至少两对有观测的重复取中位，最后对流等权平均。首解时间与最终解时间仅在两组均交付安全排程的重复上配对。")
+    runtime_rows=[]
+    for summary in sums:
+        line=[summary["retained"],summary["removed"]]
+        for field in ("cpu_s","wall_s","first_s","last_s"):
+            timing=runtime[summary["mechanism"],field]
+            printable=f(timing["mean_removed_minus_retained_s"],3)
+            if field in ("first_s","last_s"):
+                printable+="（"+timing["flows_with_two_matched_reps"]+"）"
+            line.append(printable)
+        runtime_rows.append(line)
+    table(doc,["保留组","移除组","CPU 差 s","墙钟差 s","首解差 s（流数）","最终解差 s（流数）"],
+          runtime_rows)
     doc.extend(["候选统计累计已完成写入的父状态与频档组合。末端证书按有效交付计数。排序保留时间覆盖带计时记录的保留动作，未单独计时的末端排序归入构造。中断的调频按实际观察窗记入互斥墙钟分项。","",
         "## 核验与资源账本","",
         f"名义预算 {budget['nominal_core_seconds']:,} 核秒，已签发 {f(budget['issued_s'],0)} 核秒，单元墙钟计费 {f(budget['charged_s'],3)} 秒，逐单元 CPU 合计 {f(budget['unit_cpu_s'],3)} 核秒。正式监管器总 CPU 为 {f(budget['formal']['cpu_s'],3)} 核秒，并行运行历时 {f(budget['formal']['elapsed_parallel_s'],3)} 秒。进程准备、历次中性尝试和离线加工分别列在 `budget.json`、`preflight_resources.csv` 和 `offline_ledger.csv`。","",
-        f"逐流归档回读了 {verify['unique_physical_plans']:,} 个不同排程和 {verify['certificate_byte_variants']:,} 版证书原始字节，对每条轨迹按块重组后重算原数组 SHA-256。独立复核了 {verify['eligible_deliveries']:,} 次有效证书交付、{verify['incumbent_steps']:,} 个在位解台阶和 {verify['snapshots']:,} 个预算截面。完整诊断保留在 `results/audit`，恢复工具为 `restore_ablation.py`。",""])
+        f"逐流归档回读了 {verify['unique_physical_plans']:,} 个不同排程和 {verify['certificate_byte_variants']:,} 版证书原始字节，对每条轨迹按块重组后重算原数组 SHA-256。独立复核了 {verify['eligible_deliveries']:,} 次有效证书交付、{verify['incumbent_steps']:,} 个在位解台阶和 {verify['snapshots']:,} 个预算截面。同一原生路径的相同排程重复获得认证时，保留每条交付事件和路径封口后可取得的证书字节。完整诊断保留在 `results/audit`，恢复工具为 `restore_ablation.py`。",""])
     (HERE/"APPENDIX_zh.md").write_text("\n".join(doc),encoding="utf8")
 
 

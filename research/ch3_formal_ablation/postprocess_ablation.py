@@ -20,7 +20,20 @@ def cpu():
 def resources(raw):
     formal=read_json(raw/"formal_account.json")
     rc=read("cells")
-    rows=[]
+    rows=[
+        dict(stage="fixed_pool_dependency_start",source="REPRODUCE.md",passed=0,
+             accounting_note="initial NumPy import failed; no complete CPU or wall receipt"),
+        dict(stage="fixed_pool_common_identity_check",source="REPRODUCE.md",passed=0,
+             accounting_note="incomplete neutral equality check on nominal aliases; no complete timing receipt"),
+        dict(stage="fixed_pool_retention_binding_check",source="REPRODUCE.md",passed=0,
+             accounting_note="incomplete retention helper resolution; no complete timing receipt"),
+        dict(stage="neutral_WSL_connection",source="execution startup record",passed=0,
+             accounting_note="host connection not established; no numerical call or measured receipt"),
+        dict(stage="neutral_NumPy_import",source="execution startup record",passed=0,
+             accounting_note="failed during import; no numerical call or measured receipt"),
+        dict(stage="clustered_integer_window_count",source="verify_clustered.py / execution startup record",passed=0,
+             accounting_note="initial static count assertion used 96 instead of 138 windows; no solve or timing receipt"),
+    ]
     for p in sorted(raw.glob("preflight-*")):
         gate=read_json(p/"admission.json") if (p/"admission.json").is_file() else {}
         prep=read_json(p/"preparation_account.json") if (p/"preparation_account.json").is_file() else {}
@@ -29,7 +42,7 @@ def resources(raw):
         rows.append(dict(stage="neutral_admission",source=p.name,total_cpu_s=gate.get("cpu_s"),
                          total_wall_s=gate.get("wall_s"),observed_cpu_lower_bound_s=lower,
                          receipts=len(receipts),passed=int(bool(gate.get("passed")))))
-    for name in ("candidate_pools","ablation_runtime","registry_gate"):
+    for name in ("candidate_pools","ablation_runtime","registry_gate","clustered_assignment"):
         path=HERE/"config"/(name+".json")
         if path.is_file():
             doc=read_json(path)

@@ -116,6 +116,14 @@ def main():
                 median_removed_minus_retained_s=median(vals) if vals else None))
     write("pairs",pairs)
     write("repeat_pairs",repeat_pairs)
+    repeated=[]
+    for m,l,r in PAIRS:
+        rows=[p for p in repeat_pairs if p["mechanism"]==m]
+        freq=Counter(p["result"] for p in rows)
+        repeated.append(dict(mechanism=m,retained=l,removed=r,registered=len(rows),common=sum(p["common"] for p in rows),
+            **{k:freq[k] for k in ("win","overlap","loss","retained_only","removed_only","neither")},
+            same_plan=sum(p["same_plan"] for p in rows if p["common"])))
+    write("repeat_comparisons",repeated)
     write("comparisons",summary)
     write("runtime_pairs",runtime_pairs)
     write("runtime_comparisons",runtime_summary)

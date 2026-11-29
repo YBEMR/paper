@@ -1,10 +1,12 @@
 """Rebuild physical delivery times, selections, ratios and budgets from release files."""
 import gzip
+import csv
+import hashlib
 import json
 import math
 from collections import Counter, defaultdict
 from statistics import mean, median
-from ablation_data import (ARMS, CASES, OUT, PAIRS, PARTS, PEAKS, REG, TIMES,
+from ablation_data import (ARMS, CASES, HERE, OUT, PAIRS, PARTS, PEAKS, REG, TIMES,
                            dump, file_hash, read, read_json, records, unit)
 from physical_archive import verify_archive
 
@@ -29,9 +31,18 @@ def main():
     stages={unit(r):r for r in read("stages")}
     values=defaultdict(list)
     np,nc,nlog,valid,nsteps=0,0,0,0,0
+    with (HERE/"inputs/requests.csv").open(encoding="utf8",newline="") as f:
+        registered={r["case"]:r for r in csv.DictReader(f)}
+    assert set(registered)=={o["id"] for o in CASES}
     for obj in CASES:
         c=obj["id"]
-        assert file_hash(REG/"inputs"/obj["input"])==obj["input_sha256"]
+        frozen=registered[c]
+        source=REG/"inputs"/obj["input"]
+        assert source.resolve()==(HERE.parents[1]/frozen["path"]).resolve()
+        raw=source.read_bytes()
+        assert hashlib.sha256(raw).hexdigest()==obj["input_sha256"]==frozen["sha256"]
+        assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==frozen["blob"]
+        assert obj["requests"]==int(frozen["requests"]) and obj["horizon_ticks"]==int(frozen["ticks_with_tail"])
         folder=OUT/"physical"/c
         marker=read_json(folder/"verification.json")
         assert all(file_hash(folder/n)==v for n,v in marker["archive_sha256"].items())
@@ -52,6 +63,13 @@ def main():
                 dest=OUT/"audit"/c/f"r{rep}-{a}"
                 rc=json.loads(gzip.decompress((dest/"receipt.json.gz").read_bytes()))
                 assert unit(rc)==k and rc["bound"]==60 and rc["core"]==int(r["core"])
+                begins=records(dest/"start.jsonl.gz")
+                for b in begins:
+                    if "core" in b:
+                        assert b["core"]==[rc["core"]]
+                bound=records(dest/"bindings.jsonl.gz")
+                if rc["reason"]=="natural" or int(r["certs"]):
+                    assert bound and bound[0]["arm"]==a and begins
                 end=min(rc["wall"],rc["bound"])
                 same(end,rc["charged"])
                 periods.append((rc["order"],rc["core"],rc["start"],rc["start"]+rc["wall"],rc["rep"],rc["arm"]))

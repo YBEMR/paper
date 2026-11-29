@@ -42,6 +42,14 @@ def main():
     lines.extend(["## 典型流的五项能耗与热安全","选取最接近成功重复中位能耗的实际在位解。同距取重复号较小者。峰温为四节点连续认证上界的最高值。"])
     grid(lines,["流","方法","重复","总能耗","驻留","活动","切换","温度相关","外部","峰温上界","最小余量"],
          [(r["case"],r["arm"],r["rep"] or "—",fmt(r["J"]),*[fmt(r[k]) for k in PARTS],fmt(r["peak_C"]),fmt(r["slack_ms"])) for r in read("representatives") if r["case"] in ("N02","N09","N12")])
+    lines.extend(["## 共同可靠流的物理分项差额","下表按任务流等权汇总实际代表排程（基线减本文），正值表示本文在该项耗能更低。各项与总差额对应同一批实际排程。"])
+    differences = read("paired_components")
+    comp_rows = []
+    for a in ARMS[1:]:
+        block = [r for r in differences if r["other"]==a]
+        comp_rows.append((a,len(block),*[fmt(sum(float(r[k]) for r in block)/len(block) if block else None)
+                                         for k in ("representative_difference_J",*PARTS)]))
+    grid(lines,["对照","共同可靠流","总差 J","驻留 J","活动 J","切换 J","温度相关 J","外部 J"],comp_rows)
     lines.extend(["## 阶段开销","各阶段时间互斥。认证和证据写盘合并计时。未完成的调频调用计入未归因时间；遗传搜索中的认证已从遗传独占时间中扣除。"])
     grid(lines,["方法","计时合计","实例","构造及打分","认证及写盘","完成调频","候选交接和选择","遗传准备及独占搜索","文献调整","未归因"],
          [(r["arm"],fmt(r["charged_s"],1),fmt(r["instance"],1),fmt(r["construct_and_score"],1),fmt(r["cert_and_write"],1),fmt(r["completed_dp"],1),fmt(float(r["map_handoff"])+float(r["selection"]),1),fmt(float(r["ga_handoff"])+float(r["genetic"]),1),fmt(r["literature_adjustment"],1),fmt(r["unattributed"],1)) for r in read("stage_totals")])
@@ -62,6 +70,16 @@ def main():
         ("已核验交付/在位解/截面",f'{verification["eligible_deliveries"]}/{verification["verified_incumbents"]}/{verification["checked_snapshots"]}'),
         ("唯一排程/证书字节版本",f'{verification["unique_physical_plans"]}/{verification["raw_certificate_variants"]}')])
     lines.extend(["各轮中性准入另列于 [准备成本表](results/tables/preflight_resources.csv)。若一次准备中断、缺少父进程总账，表中保留已记录的核秒下界。离线处理分步耗时见 [离线账本](results/offline_resources.json)。"])
+    lines.extend(["## 冻结版本"])
+    grid(lines,["用途","Git 提交"], [
+        ("本次正式运行器、协议与准入",b["formal"]["source"]),
+        ("第三章直接热感知调频","a38630d8b9e2a025e13992203e64b760b8e33870"),
+        ("历史统一基线","bddb5fc21f51b32fcc7ac18c86699318951c5c86"),
+        ("统一效率运行及离线接口","423c9417f3085be7e7f9f78280f3bc52690efaa2"),
+        ("独立验证执行","911f4afc63fa12e74db58b4d8faf4cac75bece8f"),
+        ("任务流预登记","77b81b5eaf290209741ba262277144fbeb572527"),
+        ("文献方法适配及泛化","85969e8ed78cbab4d693122819ebe866e0721bb7"),
+        ("遗传算法","c585f3461378c3188b4a032991cd875fa5fa4aa4")])
     lines.extend(["## 完整数值文件",""])
     for name,title in (("cells","逐次能耗、区间、热安全、首解与结束时间"),("flow_results","84 组能耗、单请求能耗、重复范围及中位绝对偏差"),
                        ("flow_pairs","72 个可靠性配对和逐流节能率"),("comparisons","六项配对统计"),

@@ -97,7 +97,7 @@ class Figures:
             bbox = label.get_window_extent(renderer)
             if bbox.width and bbox.height and (bbox.x0 < -2 or bbox.y0 < -2 or bbox.x1 > width+2 or bbox.y1 > height+2):
                 raise ValueError(f"Outside figure {name}: {label.get_text()!r}")
-        for suffix in ("pdf", "png"):
+        for suffix in ("svg", "png"):
             path = self.dest / (name + "." + suffix)
             fig.savefig(path, dpi=320, facecolor="white")
             if suffix == "png":
@@ -217,7 +217,7 @@ class Figures:
             self.draw_counts(axes[2],arms,levels,count,[f"{x} s" for x in levels],3)
             axes[2].set_title(self.t("可靠成功流数 / 登记流数","Reliable / registered flows"),loc="left")
             self.legend(fig,self.arm_handles(arms,"point"),len(arms))
-            self.save(fig,"04_energy_by_duration_"+group,["tables/cells.csv","../ch4_independent_final/registration/cases.json"])
+            self.save(fig,"04_energy_by_duration_"+group,["tables/cells.csv","../../ch4_independent_final/registration/cases.json"])
 
     def by_load(self):
         levels=("light","balanced","heavy")
@@ -241,7 +241,7 @@ class Figures:
             self.draw_counts(axes[1],display,levels,count,labs,4)
             axes[1].set_title(self.t("可靠成功流数 / 登记流数","Reliable / registered flows"),loc="left")
             self.legend(fig,self.arm_handles(arms,"point"),len(arms))
-            self.save(fig,"05_saving_by_load_"+group,["tables/cells.csv","../ch4_independent_final/registration/cases.json"])
+            self.save(fig,"05_saving_by_load_"+group,["tables/cells.csv","../../ch4_independent_final/registration/cases.json"])
 
     def anytime(self):
         for c in FLOWS:
@@ -272,16 +272,23 @@ class Figures:
                 ax.set_xlabel(self.t("求解时间（s）","Solver time (s)"))
             self.legend(fig,self.arm_handles(ARMS,"line"),4)
             self.save(fig,f"06_incumbents_{c}",["tables/steps.csv","tables/cells.csv"])
-        fig,axes=plt.subplots(2,1,figsize=(WIDTH,4.1),layout="constrained",sharex=True,sharey=True)
-        for ax,(_,arms) in zip(axes,GROUPS):
+        fig,axes=plt.subplots(2,2,figsize=(WIDTH,4.1),layout="constrained",sharex=True,sharey=True)
+        for row,(_,arms) in zip(axes,GROUPS):
             for a in arms:
                 first=sorted(steps[0][0] for (c,arm,i),steps in self.steps.items() if arm==a and steps)
-                x=[0,*first,60]; y=[0,*[100*n/36 for n in range(1,len(first)+1)],100*len(first)/36]
-                ax.step(x,y,where="post",color=COLORS[a],ls=LINES[a],lw=1.15)
-                ax.plot(60,y[-1],color=COLORS[a],marker=MARKS[a],ms=3.5,clip_on=False)
-            ax.set(xlim=(0,60),ylim=(-3,104));ax.set_yticks([0,25,50,75,100])
-        fig.supylabel(self.t("已交付安全解的运行比例（%）","Runs with a safe schedule (%)"))
-        self.label(axes[-1],x=("求解时间（s）","Solver time (s)"))
+                reliable=[]
+                for c in FLOWS:
+                    hits=sorted(self.steps[c,a,i][0][0] for i in RNUM if self.steps[c,a,i])
+                    if len(hits)>=2: reliable.append(hits[1])
+                for ax,times,den in zip(row,(first,sorted(reliable)),(36,12)):
+                    x=[0,*times,60]; y=[0,*[100*n/den for n in range(1,len(times)+1)],100*len(times)/den]
+                    ax.step(x,y,where="post",color=COLORS[a],ls=LINES[a],lw=1.15)
+                    ax.plot(60,y[-1],color=COLORS[a],marker=MARKS[a],ms=3.5,clip_on=False)
+                    ax.set(xlim=(0,60),ylim=(-3,104));ax.set_yticks([0,25,50,75,100])
+        axes[0,0].set_title(self.t("安全运行 / 36 次","Safe runs / 36"),loc="left")
+        axes[0,1].set_title(self.t("可靠任务流 / 12 条","Reliable flows / 12"),loc="left")
+        fig.supylabel(self.t("安全覆盖率（%）","Safe coverage (%)"))
+        for ax in axes[-1]: self.label(ax,x=("求解时间（s）","Solver time (s)"))
         self.legend(fig,self.arm_handles(ARMS,"line"),4)
         self.save(fig,"06_coverage_over_time",["tables/steps.csv","tables/cells.csv"])
 
@@ -294,7 +301,8 @@ def configure():
         raise RuntimeError("Missing font family: "+", ".join(names))
     serif=available(("Times New Roman","Liberation Serif","STIXGeneral"))
     song=available(("SimSun","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC"))
-    plt.rcParams.update({"font.family":[serif,song],"pdf.fonttype":42,"axes.unicode_minus":False,
+    plt.rcParams.update({"font.family":[serif,song],"svg.fonttype":"none","svg.hashsalt":"formal-ch3-energy",
+                        "axes.unicode_minus":False,
                         "font.size":9,"axes.titlesize":10,"axes.labelsize":9.5,"legend.fontsize":9,
                         "axes.spines.top":False,"axes.spines.right":False,"axes.linewidth":.75,
                         "axes.axisbelow":True,"axes.grid":True,"axes.grid.axis":"y",
@@ -317,7 +325,9 @@ def main():
             f.total_energy();f.paired_savings();f.safe_rates();f.by_size();f.by_load();f.anytime()
             draw_temperatures(f,physical);draw_components(f,physical);draw_schedule(f,physical)
             outputs.extend(f.outputs)
-    dump(output/"manifest.json",dict(fonts=fonts,png_dpi=320,page_width_mm=155,
+    source_paths={s for row in outputs for s in row["sources"] if ":" not in s}
+    source_sha256={s:digest((OUT/s).read_bytes()) for s in sorted(source_paths)}
+    dump(output/"manifest.json",dict(fonts=fonts,png_dpi=320,page_width_mm=155,source_sha256=source_sha256,
          matplotlib=matplotlib.__version__,cpu_s=time.process_time()-cpu,wall_s=time.perf_counter()-started,
          files=outputs))
 

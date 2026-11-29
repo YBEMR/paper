@@ -1,11 +1,8 @@
 """Trace and ledger views for the preselected certified schedules; no optimizer is run."""
 import csv
 import importlib.util
-import json
 import subprocess
 import sys
-import tarfile
-import zlib
 from fractions import Fraction
 
 import matplotlib.pyplot as plt
@@ -15,6 +12,7 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
 from formal_data import ARMS, CASES, HERE, OUT, PARTS, REG, digest, read, read_json
+from restore_formal import restore
 
 WIDTH = 155/25.4
 NODES = ("CPU1", "CPU2", "GPU", "NPU")
@@ -43,7 +41,6 @@ class PhysicalEvidence:
         self.decoded={}
         self.schedule={}
         self.tmp=tmp
-        self.restore=import_path("efficiency_restore",HERE.parent/"ch4_unified_efficiency/restore.py").restore
         # Use the frozen construction of the electrical event table as an independent
         # link between the archived plan and its continuous certificate's first 14 columns.
         self.model=load_model(tmp/"p1")
@@ -62,21 +59,16 @@ class PhysicalEvidence:
                     if a in ("Proposed","C2"): self.schedule[c,a]=self.ledger(c,self.decoded[c,a])
 
     def decode(self,c,a,r):
-        key=r["plan"]; folder=self.tmp/c/key
-        if not folder.exists():
-            self.restore(OUT/"physical"/c,key,folder)
+        key=r["plan"]
         step=self.finals[c,a,int(r["rep"])]
         assert step["plan"]==key
         sha=step["certificate_sha256"]
         # Two independent runs that delivered the same plan may record different
         # certification CPU durations. Retain the chosen run's exact certificate.
-        phys=OUT/"physical"/c
-        index=read_json(phys/"index.json")
-        archive,member=index["certificates"][sha]
-        with tarfile.open(phys/archive) as tar:
-            cert_raw=zlib.decompress(tar.extractfile(member).read())
-        assert digest(cert_raw)==sha
-        plan=read_json(folder/"plan.json");cert=json.loads(cert_raw)
+        folder=self.tmp/c/sha
+        if not folder.exists(): restore(c,a,int(r["rep"]),folder)
+        assert digest((folder/"certificate.json").read_bytes())==sha
+        plan=read_json(folder/"plan.json");cert=read_json(folder/"certificate.json")
         with np.load(folder/"trace.npz",allow_pickle=False) as z:
             trace=z["events"]
         met=cert["metrics"]
@@ -161,6 +153,7 @@ def draw_temperatures(f,e):
 
 def draw_components(f,e):
     fig,axes=plt.subplots(3,1,figsize=(WIDTH,6.0),layout="constrained",sharex=True,sharey=True)
+    maximum=max((data[1]["metrics"]["E_J"] for data in e.decoded.values()),default=1.)
     for ax,c in zip(axes,e.typical):
         ax.set_title(c,loc="left")
         for i,a in enumerate(ARMS):
@@ -174,7 +167,7 @@ def draw_components(f,e):
                 assert value>=-1e-10
                 ax.bar(i,value,.70,bottom=base,color=color,hatch=hatch,edgecolor="#333",linewidth=.45)
                 base+=value
-        ax.set_ylim(bottom=0);ax.axvline(4.5,color=".55",ls=":",lw=.65)
+        ax.set_ylim(0,maximum*1.08);ax.axvline(4.5,color=".55",ls=":",lw=.65)
         ax.yaxis.set_major_locator(MaxNLocator(4))
     axes[-1].set_xticks(range(len(ARMS)),ARMS)
     fig.supylabel(f.t("能耗分项（J）","Energy components (J)"))

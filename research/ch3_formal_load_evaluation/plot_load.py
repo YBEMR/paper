@@ -64,8 +64,11 @@ class Panels:
             self.files.append({"file":path.relative_to(OUT).as_posix(),"sha256":sha_file(path)})
         plt.close(fig)
 
-    def missing(self,ax):
-        ax.text(.5,.5,self.tr("无可用数据","No eligible data"),ha="center",va="center",color=".32",
+    def missing(self,ax,schedule=False,paired=False):
+        if schedule:text=self.tr("未获得安全排程","No safe schedule")
+        elif paired:text=self.tr("无共同可靠流","No common\nreliable flows")
+        else:text=self.tr("无可用数据","No eligible data")
+        ax.text(.5,.5,text,ha="center",va="center",color=".32",
                 transform=ax.transAxes,bbox=dict(fc="white",ec="none",pad=1))
 
     def energy(self,per_request=False):
@@ -95,21 +98,30 @@ class Panels:
                 for ax in axs[-1]:ax.set_xlabel(self.xlabel())
                 fig.supylabel(unit)
                 self.save(fig,f"{name}_{group}_{FLOWS[i]}_{FLOWS[i+3]}",arms)
-            fig,ax=plt.subplots(figsize=(WIDTH,3.25),layout="constrained")
-            handles=[];observed=False
-            for a in arms:
-                rows=[self.d.fixed[a,level] for level in LEVELS]
-                cases={c for c in FLOWS if self.d.reuse and all(int(self.d.flow[level,c,a]["reliable"]) for level in LEVELS)}
-                assert all(int(r["n"])==len(cases) for r in rows)
-                values=[float(r[avg]) if r[avg] else np.nan for r in rows]
-                for level,v in zip(LEVELS,values):
-                    if cases:assert np.isclose(v,mean(float(self.d.flow[level,c,a][field]) for c in sorted(cases)))
-                self.line(ax,LEVELS,values,a);observed|=bool(cases)
-                handles.append(Line2D([],[],color=COLOR[a],ls=LINE[a],marker=MARK[a],lw=1.2,ms=4,label=f"{a} (n={len(cases)})"))
-            self.loads(ax);ax.set(xlabel=self.xlabel(),ylabel=unit)
-            if not observed:self.missing(ax);ax.grid(False);ax.set_yticks([])
-            self.legend(fig,handles,3)
-            self.save(fig,name+"_fixed_"+group)
+            fig,axs=plt.subplots(2,2,figsize=(WIDTH,4.75),layout="constrained")
+            for ax,levels in zip(axs.flat,(LEVELS,*PAIRS)):
+                counts=[]
+                for a in arms:
+                    allowed=100 not in levels or self.d.reuse
+                    cases=[c for c in FLOWS if allowed and all(int(self.d.flow[level,c,a]["reliable"]) for level in levels)]
+                    counts.append(len(cases))
+                    values=[mean(float(self.d.flow[level,c,a][field]) for c in cases) if cases else np.nan for level in levels]
+                    if len(levels)==3:
+                        for level,v in zip(levels,values):
+                            row=self.d.fixed[a,level]
+                            assert len(cases)==int(row["n"]) and (not cases or np.isclose(v,float(row[avg])))
+                    else:
+                        row=self.d.load_pair[a,levels[0],levels[1]]
+                        assert sorted(cases)==sorted(filter(None,row["cases"].split(","))) and len(cases)==int(row["n"])
+                    self.line(ax,levels,values,a)
+                ax.set(xlim=(min(levels)-5,max(levels)+5),xticks=levels,
+                       xticklabels=[str(v)+("*" if v==100 else "") for v in levels])
+                title=" / ".join(str(v) for v in levels)+"%"
+                ax.set_title(title+"\n"+"n = "+", ".join(map(str,counts)),loc="left",fontsize=9)
+                if not any(counts):self.missing(ax,paired=True);ax.grid(False);ax.set_yticks([])
+            for ax in axs[-1]:ax.set_xlabel(self.xlabel())
+            fig.supylabel(unit)
+            self.save(fig,name+"_fixed_"+group,arms)
 
     def savings(self):
         for a in ARMS[1:]:
@@ -135,7 +147,7 @@ class Panels:
                     ax.axhline(0,color=".45",lw=.7)
                     ax.plot(levels,avgs,color=".18",marker="D",mfc="white",ms=4,lw=.85)
                 else:
-                    ax.grid(False);ax.tick_params(axis="y",left=False,labelleft=False);self.missing(ax)
+                    ax.grid(False);ax.tick_params(axis="y",left=False,labelleft=False);self.missing(ax,paired=True)
                 title=self.tr("各负载配对","Available pairs") if mode=="available" else self.tr("三负载固定","Three-load set") if mode=="triple" else mode+"%"
                 ax.set_title(title,loc="left")
             fig.supylabel(self.tr(f"相对 {a} 的节能率（%）",f"Savings vs {a} (%)"))
@@ -195,6 +207,7 @@ class Panels:
                             assert np.isclose(pos[j]+neg[j],v)
                             ax.plot(j,v,marker="_",color="black",ms=8)
                         else:ax.plot(j,.035,marker="x",color=".2",ms=4,transform=ax.get_xaxis_transform())
+                    if not any(r["J"] for r in rows):self.missing(ax,schedule=True)
                     ax.set_xticks(range(7),ARMS)
                     ax.axvline(4.5,color=".55",ls=":",lw=.8);ax.set_title(str(level)+"%"+("*" if level==100 else ""),loc="left")
                 fig.supylabel(self.tr("单请求能耗（mJ/请求）","Energy per request (mJ/request)") if per_request else self.tr("系统能耗（J）","System energy (J)"))
@@ -215,7 +228,7 @@ class Panels:
                         ax.axhline(80,color=".25",lw=.7,ls="--")
                         if not i:ax.set_title(str(level)+"%"+("*" if level==100 else ""))
                         if j==0:ax.set_ylabel(a)
-                        if p is None:self.missing(ax);continue
+                        if p is None:self.missing(ax,schedule=True);continue
                         trace=p.trace
                         x=np.r_[trace[0,0],trace[:,1]]/10000
                         y=np.vstack((trace[:1,14:18],trace[:,18:22]))
@@ -251,7 +264,7 @@ class Panels:
                     if mode=="full":
                         for k in range(1,len(q["word"])+1):axis.axvline(k,lw=.55,ls=":",color=".6",zorder=0)
                     else:axis.axvline(change,lw=.8,ls=":",color=".45",zorder=0)
-                if p is None:self.missing(ax);self.missing(bx);continue
+                if p is None:self.missing(ax,schedule=True);self.missing(bx,schedule=True);continue
                 for j,segments in enumerate(p.units):
                     for stage,(_,color,hatch) in enumerate(stages):
                         bars=[(s/10000,(e-s)/10000) for s,e,k,op in segments if op%3==stage and s/10000<hi and e/10000>lo]
@@ -297,7 +310,7 @@ class Panels:
                             if not points:continue
                             ts,ys=zip(*points);ax.step([*ts,60],[*ys,ys[-1]],where="post",ls=LINE[a],color=COLOR[a],lw=1.1)
                             ax.plot(ts[0],ys[0],color=COLOR[a],marker=MARK[a],ms=3);hit=True
-                        if not hit:self.missing(ax)
+                        if not hit:self.missing(ax,schedule=True)
                         if i==1:ax.set_title(str(level)+"%"+("*" if level==100 else ""))
                         if j==0:ax.set_ylabel(self.tr("重复 ","Repeat ")+str(i))
                         ax.set(xlim=(0,60),xticks=(0,30,60))

@@ -61,7 +61,7 @@ class Data:
             self.sources.add(path)
         self.tables={}
         for name in ("cells","flow_results","representatives","methods","flow_pairs","steps","failed_candidates",
-                     "fixed_load_energy","fixed_pair_savings","pair_subset_savings","census","frequency_residency"):
+                     "fixed_load_energy","load_comparisons","fixed_pair_savings","pair_subset_savings","census","frequency_residency"):
             path=OUT/"tables"/(name+".csv")
             self.sources.add(path)
             with path.open(encoding="utf-8-sig",newline="") as f:self.tables[name]=list(csv.DictReader(f))
@@ -86,6 +86,7 @@ class Data:
             assert int(r["requests"])==n and bool(r["mJ_per_request"])==bool(r["J"])
             if r["J"]:assert np.isclose(float(r["mJ_per_request"]),1000*float(r["J"])/n)
         self.fixed={(r["arm"],int(r["load_pct"])):r for r in self.tables["fixed_load_energy"]}
+        self.load_pair={(r["arm"],int(r["low_pct"]),int(r["high_pct"])):r for r in self.tables["load_comparisons"]}
         self.fixed_pairs={(r["other"],int(r["load_pct"])):r for r in self.tables["fixed_pair_savings"]}
         self.double={(r["other"],int(r["low_pct"]),int(r["high_pct"]),int(r["load_pct"])):r
                      for r in self.tables["pair_subset_savings"]}

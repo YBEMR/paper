@@ -23,6 +23,7 @@ def ambient_proofs(proofs,dest,lang):
 def expected():
     flows=[r["id"] for r in CASES]
     stems={f"03_paired_saving_{a}" for a in ARMS[1:]}
+    stems.add("07_anytime_outcomes")
     for group in ("main","aux"):
         stems.update([f"01_coverage_{group}",f"02_fixed_energy_{group}",f"04_peak_failed_{group}",
                       f"04_peak_safe_{group}",f"07_anytime_coverage_{group}"])

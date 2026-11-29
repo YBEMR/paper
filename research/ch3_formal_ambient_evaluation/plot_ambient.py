@@ -114,6 +114,8 @@ class Panels:
         fig.canvas.draw();render=fig.canvas.get_renderer()
         for leg in fig.legends:
             assert all(not leg.get_window_extent(render).overlaps(ax.get_tightbbox(render)) for ax in fig.axes if ax.get_visible()),name
+            assert all(not leg.get_window_extent(render).overlaps(txt.get_window_extent(render))
+                       for txt in fig.texts if txt.get_visible() and txt.get_text()),name
         for fmt in ("png","svg"):
             path=self.dest/(name+"."+fmt)
             metadata={"Date":None} if fmt=="svg" else {}
@@ -155,7 +157,8 @@ class Panels:
                             elif int(r["safe"])==1:
                                 ax.plot(t,float(r["J"]),marker="o",mfc="none",mec="k",ms=7)
                     ax.set_title(c,loc="left");self.temps(ax)
-                fig.supxlabel(self.xlabel());fig.supylabel(self.tr("系统总能耗（J）","System energy (J)"))
+                for ax in axs[-1]:ax.set_xlabel(self.xlabel())
+                fig.supylabel(self.tr("系统总能耗（J）","System energy (J)"))
                 self.finish(fig,f"02_energy_{g}_{FLOWS[i]}_{FLOWS[i+3]}",arms)
             fig,ax=plt.subplots(figsize=(width,3.15),layout="constrained")
             for a in arms:
@@ -172,7 +175,7 @@ class Panels:
             pairs={(int(r["ambient"]),r["case"]):r for r in self.d.flow_pairs if r["other"]==a}
             common=[c for c in FLOWS if self.d.use35 and all(int(pairs[t,c]["common"]) for t in TEMPS)]
             for fixed,ax in enumerate(axes):
-                ax.axhline(0,color=".45",lw=.65);means=[];labels=[]
+                means=[];labels=[]
                 for t in TEMPS:
                     chosen=common if fixed else [c for c in FLOWS if int(pairs[t,c]["common"])]
                     vals=[float(pairs[t,c]["saving_pct"]) for c in chosen]
@@ -181,7 +184,12 @@ class Panels:
                     labels.append(str(t)+("*" if t==35 else "")+f"\n n={len(vals)}")
                 ax.plot(TEMPS,means,color=".18",marker="D",mfc="white",ms=4,lw=.85)
                 self.temps(ax);ax.set_xticklabels(labels)
-                if not np.isfinite(means).any():self.missing(ax)
+                if np.isfinite(means).any():
+                    ax.axhline(0,color=".45",lw=.65)
+                else:
+                    ax.grid(False)
+                    ax.tick_params(axis="y",left=False,labelleft=False)
+                    self.missing(ax)
                 ax.set_title(self.tr("三温固定配对","Fixed pairs") if fixed else self.tr("各温可用配对","Available pairs"),loc="left")
             axes[0].set_ylabel(self.tr("相对","Savings vs ")+a+self.tr("节能率（%）"," (%)"))
             fig.supxlabel(self.xlabel())
@@ -221,7 +229,8 @@ class Panels:
                         else:
                             for k in range(4):ax.plot(trace[:,0],trace[:,k+1],color=NODE_COLORS[k],ls=NODE_LINES[k],lw=.85)
                         if j==0:ax.set_ylabel(a)
-                fig.supxlabel(self.tr("排程执行时间（s）","Schedule time (s)"));fig.supylabel(self.tr("节点温度（°C）","Node temperature (°C)"))
+                axes[-1,1].set_xlabel(self.tr("排程执行时间（s）","Schedule time (s)"))
+                fig.supylabel(self.tr("节点温度（°C）","Node temperature (°C)"))
                 h=[Line2D([],[],color=NODE_COLORS[k],ls=NODE_LINES[k],label=n) for k,n in enumerate(NODES)]
                 fig.legend(handles=h,loc="outside lower center",ncol=4,frameon=False)
                 self.finish(fig,f"05_thermal_{c}_{g}")
@@ -272,8 +281,44 @@ class Panels:
                         if i==1:ax.set_title(str(t)+" °C"+("*" if t==35 else ""))
                         if j==0:ax.set_ylabel(self.tr("重复 ","Repeat ")+str(i))
                         ax.set(xlim=(0,60),xticks=(0,30,60))
-                fig.supylabel(self.tr("在位安全能耗（J）","Incumbent energy (J)"));fig.supxlabel(self.tr("求解时间（s）","Solver time (s)"))
+                fig.supylabel(self.tr("在位安全能耗（J）","Incumbent energy (J)"))
+                axes[-1,1].set_xlabel(self.tr("求解时间（s）","Solver time (s)"))
                 self.finish(fig,f"07_anytime_{c}_{g}",arms)
+        self.outcomes()
+
+    def outcomes(self):
+        cells={(int(r["ambient"]),r["case"],r["arm"],int(r["rep"])):r for r in self.d.cells}
+        census={(int(r["ambient"]),r["case"],r["arm"],int(r["rep"])):r["state"] for r in self.d.census}
+        fig,axes=plt.subplots(3,1,figsize=(width,6.4),layout="constrained",sharex=True)
+        for case,ax in zip(TYPICAL,axes):
+            for col,(t,rep) in enumerate((t,k) for t in TEMPS for k in (1,2,3)):
+                for row,a in enumerate(ARMS):
+                    key=t,case,a,rep
+                    cell=cells.get(key)
+                    state=census[key]
+                    marker={"success":"o","failed":"x","blocked":"_"}[state]
+                    ax.plot(col,row,marker=marker,ms=4,color="#233e48",ls="none")
+                    if cell:
+                        assert cell["stop"] in ("natural","wall")
+                        if cell["stop"]=="wall":
+                            ax.plot(col,row,marker="s",ms=8,mfc="none",mec=".25",lw=0)
+            for x in (2.5,5.5):ax.axvline(x,color=".55",lw=.6)
+            ax.axhline(4.5,color=".55",lw=.65,ls=":")
+            ax.set(xlim=(-.6,8.6),ylim=(6.65,-.65),yticks=range(7),yticklabels=ARMS)
+            ax.set_title(case,loc="left")
+            top=ax.secondary_xaxis("top")
+            top.set_xticks((1,4,7),("25 °C","35 °C*","45 °C"))
+            top.tick_params(length=0,pad=2)
+            top.spines["top"].set_visible(False)
+        axes[-1].set_xticks(range(9),[str(k) for t in TEMPS for k in (1,2,3)])
+        axes[-1].set_xlabel(self.tr("重复编号","Repeat"))
+        handles=[Line2D([],[],color="#233e48",ls="none",marker=m,ms=4,label=self.tr(zh,en))
+                 for m,zh,en in (("o","有安全解","Safe schedule"),("x","无安全解","No safe schedule"),("_","未执行","Blocked"))]
+        handles.append(Line2D([],[],color=".25",ls="none",marker="s",mfc="none",ms=8,
+                              label=self.tr("达到时限","Time limit reached")))
+        fig.legend(handles=handles,loc="outside lower center",ncol=4,frameon=False,columnspacing=.7,
+                   handletextpad=.3,handlelength=1)
+        self.finish(fig,"07_anytime_outcomes")
 
 def main():
     started=time.perf_counter();cpu=time.process_time();fonts=style.configure()

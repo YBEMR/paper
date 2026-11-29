@@ -19,3 +19,11 @@
 物理图比较同流中 Full 与变体各自的成功代表，包含与中位数最接近的一次真实交付。四节点曲线读取连续证书的事件端点；虚线为 80°C，连续峰温上界保存在证书。CPU1、CPU2 共享调频域。完全缺少共同安全排程的格标记为空。五项能耗按认证物理分解堆叠，短竖线给出代数总和。
 
 在完整实验结果目录执行 `python plot_ablation.py` 和 `python verify_ablation_figures.py --proofs <校样目录>`。可分别运行 `python plot_ablation.py --language zh` 和 `--language en`，然后执行 `python plot_ablation.py --merge`。图件输出宽度 155 mm，提供 320 dpi PNG 和可编辑矢量 SVG。独立的 librsvg 渲染与发布的 PNG 逐页对照，中文与英文均检查彩色和灰度校样。
+
+## 图件核验与资源
+
+图 2 的补充对照按行显示独立横轴，并将均值、中位数保留至小数点后四位。Safe-Maps-Only 对 Single-Safe-Map 在 12 条共同可靠流上的平均节能为 0.0040%，中位数为 0.0000%。图 7 中 Full 的 9 次超温提名均未产生通过认证的安全恢复，第四安全映射机会成本没有可计算的配对。
+
+中英文各 63 页，合计 126 份 PNG、126 份 SVG。三条典型流共恢复 21 组有安全代表的认证轨迹。librsvg 对 126 份 SVG 逐一独立渲染，与发布 PNG 的逐页灰度平均绝对偏差最高为 7.656（灰阶 0–255）。四种彩色与灰度校样共 44 张，已逐张检查。双语对应的 63 对图页子图数量一致，18 个机制比较标题与登记对照吻合。
+
+初次生成、补充对照重绘、清单合并及全量核验共记录 278.952 CPU 秒。各语言生成与重绘均并行运行，各进程墙钟分别登记。图件文件、输入和核验账本见 [绘图清单](results/figures/manifest.json)、[逐页核验](results/figures/verification.json) 与 [图件资源和校样哈希](results/figures/resources.json)。

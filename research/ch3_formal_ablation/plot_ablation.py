@@ -86,10 +86,13 @@ class Panels:
                 self.legend(fig,self.arm_handles(arms,False),min(3,len(arms)))
                 self.save(fig,f"01_system_energy_{group}_{cases[0]}_{cases[-1]}")
 
-    def gains(self):
+    def gains(self,only_group=None):
         for group,contrasts in COMPARISONS:
-            fig,axes=plt.subplots(len(contrasts),1,figsize=(WIDTH,len(contrasts)*.94+1.0),
-                                   layout="constrained",sharex=True)
+            if only_group and group!=only_group:continue
+            individual=group=="supp"
+            digits=4 if individual else 2
+            fig,axes=plt.subplots(len(contrasts),1,figsize=(WIDTH,len(contrasts)*(1.12 if individual else .94)+1.0),
+                                   layout="constrained",sharex=not individual)
             for ax,(good,bad) in zip(axes,contrasts):
                 vals=self.d.savings(good,bad)
                 sig=good+self.tr(" 对 "," vs ")+bad
@@ -102,13 +105,16 @@ class Panels:
                     avg,med=mean(vals.values()),median(vals.values())
                     ax.plot(avg,.43,marker="D",mec=".15",mfc="white",ms=4.5,ls="none")
                     ax.plot(med,-.41,marker="|",ms=7,color=".1",ls="none")
-                    tag=self.tr(f"均值 {avg:.2f}%　中位数 {med:.2f}%　n = {len(vals)}",
-                                f"Mean {avg:.2f}%   median {med:.2f}%   n = {len(vals)}")
+                    tag=self.tr(f"均值 {avg:.{digits}f}%　中位数 {med:.{digits}f}%　n = {len(vals)}",
+                                f"Mean {avg:.{digits}f}%   median {med:.{digits}f}%   n = {len(vals)}")
                 else:tag=self.tr("无共同可靠流，n = 0","No common reliable flows, n = 0")
                 ax.text(.995,.94,tag,transform=ax.transAxes,ha="right",va="top",fontsize=8,
                         bbox=dict(fc="white",ec="none",pad=.5))
                 ax.spines["left"].set_visible(False);ax.grid(False)
             axes[-1].set_xlabel(self.tr("保留机制的相对节能收益（%）","Energy savings with the mechanism (%)"))
+            if individual:
+                axes[-1].set_xlabel(self.tr("保留机制的相对节能收益（%，各行刻度独立）",
+                                            "Energy savings with the mechanism (%, row-specific scales)"))
             self.save(fig,"02_mechanism_gains_"+group)
 
     def coverage(self):
@@ -451,8 +457,25 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--language",choices=("zh","en"),help="Optionally render just one language.")
     cli.add_argument("--merge",action="store_true",help="Merge the completed language manifests.")
+    cli.add_argument("--refresh-supp-gains",action="store_true",help="Refresh the supplementary contrasts and their hashes for one language.")
     opt=cli.parse_args()
     folder=OUT/"figures";folder.mkdir(parents=True,exist_ok=True)
+    if opt.refresh_supp_gains:
+        if not opt.language or opt.merge:cli.error("--refresh-supp-gains requires --language and an existing edition")
+        path=folder/("manifest_"+opt.language+".json")
+        previous=json.loads(path.read_bytes())
+        style.configure()
+        t=time.perf_counter();c=time.process_time()
+        with tempfile.TemporaryDirectory() as tmp:
+            data=Data(Path(tmp));panel=Panels(data,opt.language);panel.gains(only_group="supp")
+            replacements={r["file"]:r for r in panel.files}
+            assert set(replacements).issubset({r["file"] for r in previous["files"]})
+            assert all(file_hash(p)==previous["source_sha256"][os.path.relpath(p,OUT).replace(os.sep,"/")] for p in data.sources)
+            previous["files"]=[replacements.get(r["file"],r) for r in previous["files"]]
+            previous.setdefault("refreshes",[]).append(dict(files=sorted(replacements),
+                cpu_s=time.process_time()-c,wall_s=time.perf_counter()-t))
+            path.write_text(json.dumps(previous,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
+        return
     if not opt.merge:
         started=time.perf_counter();cpu=time.process_time()
         fonts=style.configure()

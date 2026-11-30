@@ -128,7 +128,7 @@ def main():
     preparation_path=work
     if opt.continue_complete_wave:
         assert opt.action=="formal" and work.is_dir()
-        preparation_path=ROOT/"resume-after-archive-import"
+        preparation_path=ROOT/f"continuation-{time.time_ns()}"
     preparation_path.mkdir(exist_ok=False)
     start=time.perf_counter()
     items=common.prepare(preparation_path,cores)
@@ -161,7 +161,7 @@ def main():
     global CELL_RESERVE
     CELL_RESERVE=proof["estimated_bytes_per_flow"]//27
     width=proof["wave_size"]
-    from archive_light import archive_wave, finish
+    from archive_light import archive_wave, finish, OUT
     ledger=[]
     for i in range(0,len(CASES),width):
         cases=CASES[i:i+width]
@@ -170,6 +170,13 @@ def main():
             finish(ledger,CASES[i:],"disk reserve",opt.freeze,preparation)
             return
         base=work/f"wave-{i//width+1:02d}"
+        marker=OUT/"audit"/(base.name+".json")
+        if marker.exists():
+            archived=read_json(marker)
+            assert opt.continue_complete_wave and not base.exists() and archived["cleaned_raw_bytes"]>=0
+            assert archived["cases"]==[r["id"] for r in cases]
+            ledger.append(archived)
+            continue
         if base.exists():
             assert opt.continue_complete_wave
             existing=[read_json(p) for p in base.glob("*/*/receipt.json")]
@@ -179,7 +186,7 @@ def main():
             first=min(r["start"] for r in existing)
             recovered=dict(cpu_s=sum(r["cpu_s"] for r in existing),wall_s=max(r["start"]+r["wall"] for r in existing)-first,
                            minimum_host_free_bytes=free,space_samples=1,recovered_receipts=True)
-            ledger.append(archive_wave(base,cases,free,recovered))
+            ledger.append(archive_wave(base,cases,free,recovered,ROOT))
             continue
         base.mkdir()
         begin=time.perf_counter()
@@ -195,7 +202,7 @@ def main():
         runtime=dict(cpu_s=control.spent()-cpu,wall_s=time.perf_counter()-begin,
                      minimum_host_free_bytes=min(space_samples),space_samples=len(space_samples))
         dump(base/"wave_runtime.json",runtime)
-        ledger.append(archive_wave(base,cases,free,runtime))
+        ledger.append(archive_wave(base,cases,free,runtime,ROOT))
     finish(ledger,[],"",opt.freeze,preparation)
 
 

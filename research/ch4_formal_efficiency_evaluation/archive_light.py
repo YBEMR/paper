@@ -186,8 +186,8 @@ def collect_case(base,obj):
     return evidence
 
 
-def archive_wave(base,cases,initial_free,runtime):
-    ROOT=Path(os.environ["WARM_ROOT"]).resolve()
+def archive_wave(base,cases,initial_free,runtime,root):
+    ROOT=Path(root).resolve()
     MOUNT=Path("/mnt/f")
     bytes_used=lambda path:sum(x.stat().st_blocks*512 for x in path.rglob("*") if x.is_file())
     t=time.perf_counter();cpu=time.process_time()

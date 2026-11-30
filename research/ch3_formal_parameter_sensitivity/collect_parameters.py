@@ -4,6 +4,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import resource
 import sys
+import tarfile
 import time
 
 from bindings import variant
@@ -30,9 +31,19 @@ def deliveries(directory, case, arm, receipt, physical):
     ], {"split": SETTINGS[arm].split}, None)(directory, case, arm, receipt, physical)
 
 
+def recovery_keys(root):
+    path = root / "recovery-20261130/census.json"
+    return {(r["case"], r["arm"], r["rep"]) for r in data.read_json(path)["pending"]} if path.is_file() else set()
+
+
 archive_flow = variant(frozen.archive_flow, [
+    ('receipts = sorted(source.glob("*/receipt.json"), key=lambda p: read_json(p)["order"])',
+     'receipts = sorted((p for p in source.glob("*/receipt.json") if not (p.parent / "blocked.json").is_file()), key=lambda p: read_json(p)["order"])', 1),
+    ('    prior_end = 0.', '    prior_end = 0.\n    period = None\n    recovered = recovery_keys(root)', 1),
+    ('        assert d.name ==', '        current_period = (code, arm, rep) in recovered\n        if current_period != period:\n            period = current_period\n            prior_end = 0.\n        assert d.name ==', 1),
+    ('        meta = dict(case=code, arm=arm, rep=rep)', '        meta = dict(case=code, arm=arm, rep=rep, cohort="resumed" if current_period else "original")', 1),
     ('"search/run.json", "map*/events.jsonl"', '"search/run.json", "map*/events.jsonl", "map*/handoff/*.json"', 1),
-], {"deliveries": deliveries, "ARMS": tuple(SETTINGS), "OUT": OUT}, None)
+], {"deliveries": deliveries, "ARMS": tuple(SETTINGS), "OUT": OUT, "recovery_keys": recovery_keys}, None)
 
 
 def collect(root, code):
@@ -83,6 +94,18 @@ def main():
                          "admission/*/parameters.jsonl"):
             for path in source.glob(relative):
                 frozen.archive_file(path, OUT / "audit" / (path.relative_to(raw).as_posix()+".gz"))
+    recovery = raw / "recovery-20261130"
+    if recovery.is_dir():
+        for path in recovery.glob("*.json"):
+            frozen.archive_file(path, OUT / "audit" / (path.relative_to(raw).as_posix() + ".gz"))
+        for row in blocked:
+            interrupted = raw / "formal" / row["case"] / f"r{row['rep']}-{row['arm']}"
+            target = OUT / "interrupted" / row["case"] / (interrupted.name + ".tar.gz")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(target, "w:gz", compresslevel=5) as archive:
+                for path in sorted(interrupted.rglob("*")):
+                    if path.is_file() and path.suffix in (".json", ".jsonl", ".log", ".npz"):
+                        archive.add(path, arcname=path.relative_to(interrupted).as_posix(), recursive=False)
     for path in (raw / "formal").glob("*/account.json"):
         frozen.archive_file(path, OUT / "audit" / (path.relative_to(raw).as_posix()+".gz"))
     data.dump(OUT / "budget.json", dict(registered=504, nominal_core_seconds=30240, started=len(cells),

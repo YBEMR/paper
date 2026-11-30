@@ -102,10 +102,11 @@ def search_metrics(cells, certs):
                 chosen_layers[obs["width"],obs["window"]] = obs
         certificates = certs[key]
         for (width, window), obs in chosen_layers.items():
+            obs["retained"] = min(width,obs["valid"]) if obs["complete"] and window<obs["planned"] else None
             layers_out.append(dict(**meta, **{k:v for k,v in obs.items() if k != "event"}))
         for width, obs in width_rows.items():
             sample = [r for (w,_),r in chosen_layers.items() if w == width]
-            obs.update(layers=len(sample), retained_candidates=sum(r["valid"] for r in sample),
+            obs.update(layers=len(sample), retained_candidates=sum(r["retained"] or 0 for r in sample),
                        candidates=sum(r["selected"] for r in sample),
                        certified=sum(c["width"] == str(width) and c["eligible"] == "1" for c in certificates))
         widths_out.extend(width_rows.values())
@@ -126,7 +127,6 @@ def search_metrics(cells, certs):
         selection = next((r for r in refine if r.get("task")=="selection" and r["event"]=="end"), {})
         begin_maps = {r["rank"]:r for r in refine if r["event"]=="map_start"}
         end_maps = {r["rank"]:r for r in refine if r["event"]=="map_end"}
-        last = next((r for r in reversed(refine) if r["event"] == "map_end"), {})
         for rank, offered in zip(range(1,len(selection.get("seeds",[]))+1), selection.get("seeds",[])):
             m = next((r for r in begin_maps.values() if r["seed"] == offered), {})
             if m:
@@ -146,6 +146,7 @@ def search_metrics(cells, certs):
             prior_global = next((found[r["global_best"]] for r in reversed(refine)
                                  if r["event"] == "map_end" and r["t"] < m.get("t",0)), found[selection["seeds"][0]])
             retries.append(dict(**meta, rank=rank, first_timing_failure=int(0 in illegal),
+                retry_trigger=int(0 in illegal),
                 completed_retry_dp=int(any(r["reserve"]==13 for r in dp)),
                 legal_after_retry=int(attempt is not None), safe_after_retry=int(bool(safe_retry)),
                 improved_on_retry=int(bool(safe_retry and found[attempt["plan"]]["bounds"][1]<prior_global["bounds"][0])),
@@ -158,7 +159,8 @@ def search_metrics(cells, certs):
                  J_before=old["J"] if old["status"]=="SAFE" else None, started=int(bool(m)), completed=int(bool(done)),
                  safe_after_J=local.get("J"), cumulative_J=global_best.get("J"),
                  new_global=int(bool(global_best and global_best["plan"]!=prior_global["plan"])),
-                 won=int(bool(global_best and global_best["plan"]==row["plan"] and global_best["plan"]!=prior_global["plan"])),
+                 won=int(bool((local and local["plan"]==row["plan"] and row["plan"]) or
+                              (old["status"]=="SAFE" and offered==row["plan"]))),
                  hot_to_safe=int(bool(old["status"]=="HOT" and local)),
                  dp_s=sum(r["elapsed_s"] for r in dp), map_s=done["t"]-m["t"] if done and m else None))
         points = sorted({0., budget, *(value for a,b,_ in spans for value in (a,b))})

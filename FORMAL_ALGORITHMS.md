@@ -37,3 +37,11 @@
 - [本次正式实验实施口径](https://github.com/YBEMR/paper/blob/4d8b7a268d002179cd29d436dfb8935a2af1040b/research/ch3_formal_energy_evaluation/config/实施口径.md)、[源码身份审计](https://github.com/YBEMR/paper/blob/4d8b7a268d002179cd29d436dfb8935a2af1040b/research/ch3_formal_energy_evaluation/config/source_audit.json)、[运行时审计](https://github.com/YBEMR/paper/blob/4d8b7a268d002179cd29d436dfb8935a2af1040b/research/ch3_formal_energy_evaluation/config/runtime_audit.json)、[七方法中性预检](https://github.com/YBEMR/paper/blob/4d8b7a268d002179cd29d436dfb8935a2af1040b/research/ch3_formal_energy_evaluation/config/admission_pass.json) 为当前批次的核查依据。
 
 本次仅增加正式版本登记、静态源码门和协作规则，不修改已定型算法、物理模型、历史证据或正在运行的实验分支。静态版本门需要后续执行器实际调用，不声称 GitHub CI 已强制覆盖全部入口。
+
+## 第四章正式算法
+
+正式标识为 `ch4-early-direct-v1`。机制固定在 `a4281f66568b7d887b3916faa6c165c74d3e9407`，独立输入接口固定在 `911f4afc63fa12e74db58b4d8faf4cac75bece8f`。统一运行器固定在 `423c9417f3085be7e7f9f78280f3bc52690efaa2`。
+
+第四章沿用低成本配额生成、窗口调度和连续安全认证。首份安全排程在 14 秒内交付时暂停搜索，执行最多 3 秒的直接热感知调频，再恢复同一个搜索状态。正常搜索分界为 17 秒，末段继续直接热感知全局频率优化。提前阶段和末段合用最多 4 个映射名额。
+
+统一入口将 `Ch4` 分发到 `C`，随后启用提前直接调频并使用低成本配额分支。两个第三章参照的统一分发为 `Ch3-20 → A` 和 `Ch3-60 → R`，分别使用 17+3 和 55+5 秒预算。执行前运行 `python research/formal_algorithm_registry/check_ch4.py --checkout <实验工作区>`，并在实际运行时校验分发、提前调频、搜索恢复、映射名额与物理证书。

@@ -108,6 +108,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("action",choices=("preflight","formal"))
     p.add_argument("--freeze")
+    p.add_argument("--continue-complete-wave",action="store_true")
     opt=p.parse_args()
     ROOT.mkdir(exist_ok=True)
     allowed=os.sched_getaffinity(0)
@@ -124,10 +125,14 @@ def main():
             assert subprocess.check_output(args)==(HERE/name).read_bytes(),name
         assert proof["cores"]==cores
         work=ROOT/"issued"
-    work.mkdir(exist_ok=False)
+    preparation_path=work
+    if opt.continue_complete_wave:
+        assert opt.action=="formal" and work.is_dir()
+        preparation_path=ROOT/"resume-after-archive-import"
+    preparation_path.mkdir(exist_ok=False)
     start=time.perf_counter()
-    items=common.prepare(work,cores)
-    common.unit.warm.control.ROOT=work
+    items=common.prepare(preparation_path,cores)
+    common.unit.warm.control.ROOT=preparation_path
     common.unit.tr=__import__("route").tr
     common.unit.tr.main=dispatch
     assert items==CASES
@@ -165,6 +170,17 @@ def main():
             finish(ledger,CASES[i:],"disk reserve",opt.freeze,preparation)
             return
         base=work/f"wave-{i//width+1:02d}"
+        if base.exists():
+            assert opt.continue_complete_wave
+            existing=[read_json(p) for p in base.glob("*/*/receipt.json")]
+            assert len(existing)==27*len(cases) and len({(r["case"],r["arm"],r["rep"]) for r in existing})==len(existing)
+            assert {r["case"] for r in existing}=={r["id"] for r in cases}
+            assert all(r["reason"] in ("natural","wall") for r in existing)
+            first=min(r["start"] for r in existing)
+            recovered=dict(cpu_s=sum(r["cpu_s"] for r in existing),wall_s=max(r["start"]+r["wall"] for r in existing)-first,
+                           minimum_host_free_bytes=free,space_samples=1,recovered_receipts=True)
+            ledger.append(archive_wave(base,cases,free,recovered))
+            continue
         base.mkdir()
         begin=time.perf_counter()
         cpu=control.spent()
@@ -178,6 +194,7 @@ def main():
                 for job in completed:job.result()
         runtime=dict(cpu_s=control.spent()-cpu,wall_s=time.perf_counter()-begin,
                      minimum_host_free_bytes=min(space_samples),space_samples=len(space_samples))
+        dump(base/"wave_runtime.json",runtime)
         ledger.append(archive_wave(base,cases,free,runtime))
     finish(ledger,[],"",opt.freeze,preparation)
 

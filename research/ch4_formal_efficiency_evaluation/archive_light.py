@@ -4,6 +4,7 @@ from hashlib import sha256
 import gzip
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import tarfile
@@ -16,6 +17,7 @@ HERE=Path(__file__).resolve().parent
 OUT=HERE/"results"
 PLOTS={"N02","N08","N10","N12"}
 CHAPTERS={"Ch4","Ch3-20","Ch3-60"}
+ARMS=("Ch4","Ch3-20","Ch3-60","Zhou-P1","Li-P1","GA","C2","ZQ","LQ")
 BANDS=("init","construct_score","certify_write","early_refine","tail_refine","baseline","other")
 FILES=("cells","certificates","steps","snapshots","stage_ledger","unstarted")
 
@@ -87,7 +89,6 @@ def stage_ledger(streams,pause,end,search_end):
 
 
 def collect_case(base,obj):
-    from run import ARMS
     out=dict.fromkeys(FILES)
     for k in out:out[k]=[]
     code=obj["id"]
@@ -179,7 +180,6 @@ def collect_case(base,obj):
     with tarfile.open(evidence,"r:gz") as tar:
         reread={m.name:digest(tar.extractfile(m).read()) for m in tar if m.name!="index.json"}
     assert reread==packed
-    from run import ARMS
     out["unstarted"]=[dict(case=code,arm=a,rep=r,reason="disk reserve within wave")
                       for a in ARMS for r in (1,2,3) if (a,r) not in seen]
     dump(OUT/"audit"/(code+".json"),out)
@@ -187,7 +187,9 @@ def collect_case(base,obj):
 
 
 def archive_wave(base,cases,initial_free,runtime):
-    from run import ROOT,MOUNT,bytes_used
+    ROOT=Path(os.environ["WARM_ROOT"]).resolve()
+    MOUNT=Path("/mnt/f")
+    bytes_used=lambda path:sum(x.stat().st_blocks*512 for x in path.rglob("*") if x.is_file())
     t=time.perf_counter();cpu=time.process_time()
     assert base.resolve().parent==ROOT.resolve()/"issued" and base.name.startswith("wave-")
     raw=bytes_used(base)
@@ -216,7 +218,6 @@ def archive_wave(base,cases,initial_free,runtime):
 
 def finish(ledger,remaining,reason,source,preparation):
     from formal_data import table
-    from run import ARMS
     import formal_data
     formal_data.TABLES=OUT/"tables"
     merged={k:[] for k in FILES}

@@ -9,7 +9,7 @@ HERE=Path(__file__).resolve().parent
 OUT=HERE/"results"
 sys.path.insert(0,str(HERE.parent/"ch3_formal_energy_evaluation"))
 import formal_data as data
-from formal_data import CASES,dump,table
+from formal_data import CASES,table
 
 data.TABLES=OUT/"tables"
 from parameters import CLOCKS
@@ -187,8 +187,10 @@ def main():
             hit_sources_1=dict(Counter(r["hit_stage_1"] for r in rows if r["hit_stage_1"])),
             final_sources=dict(Counter(r["final_stream"] for r in rows if r["final_stream"]))))
     table("early_summary",summary_early,("arm",))
-    dump(OUT/"analysis.json",dict(arms=per_arm,work=work_summary,energy=energy_summary,quality=rates,
-        paired_quality=target_summary,early=summary_early,fixed_cohorts=fixed))
+    summary=dict(arms=per_arm,work=work_summary,energy=energy_summary,quality=rates,
+        paired_quality=target_summary,early=summary_early,fixed_cohorts=fixed)
+    (OUT/"analysis.json").write_text(json.dumps(summary,ensure_ascii=False,indent=2,allow_nan=False)+"\n",
+                                   encoding="utf-8",newline="\n")
     print("Validated 324 registrations, fixed cohorts and five quality tolerances")
 
 

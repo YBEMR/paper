@@ -25,3 +25,5 @@ if __name__=="__main__":
     VERIFY.OUT = OUT
     VERIFY.expected = lambda: stems
     VERIFY.main()
+    for path in (root/"manifest.json",root/"verification.json"):
+        path.write_bytes(path.read_bytes().replace(b"\r\n",b"\n"))

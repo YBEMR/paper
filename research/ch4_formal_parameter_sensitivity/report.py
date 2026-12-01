@@ -13,7 +13,7 @@ def table(head,body):
 
 
 def save(name,sections):
-    (HERE/name).write_text("\n\n".join(sections)+"\n",encoding="utf-8")
+    (HERE/name).write_text("\n\n".join(sections)+"\n",encoding="utf-8",newline="\n")
 
 
 def main():
@@ -62,6 +62,13 @@ def main():
             "、".join(f(r["mean_change_pct"],3,True)+"%" for r in same))
     fixed_text=(f"跨预算比较固定使用 {fixed['all_budgets','A10']['n']} 条三章、四章各档和60秒参照都可靠的流。"
                 +"。".join(trend)+"。逐次最终安全能耗先在流内取中位数，再对流等权计算差值。")
+    short=by_arm["C10"]
+    standard=by_arm["C20"]
+    long=by_arm["C30"]
+    time_trend=(f"第四章的可靠覆盖随预算增至 {short['reliable']}/12、{standard['reliable']}/12、{long['reliable']}/12。"
+                f"1%目标的达标次数为 {by_quality['C10',1]['hit']}、{by_quality['C20',1]['hit']}、"
+                f"{by_quality['C30',1]['hit']}（各36次）。从20秒增至30秒，多稳定解决一条任务流，"
+                "1%目标的达标次数持平。20秒档的第四章首解更早，可靠覆盖比同档第三章少一条流。")
     early_rows=[]
     for arm in CAP_ARMS:
         r=by_early[arm]
@@ -70,14 +77,19 @@ def main():
             r["early_clipped"],f(r["early_available_s_median"],3),f(r["early_elapsed_s_median"],3),
             f(r["early_direct_saving_J_median"],4),f"{q['hit']}/{q['with_reference']}",
             f(fixed["early_cap",arm]["mean_change_pct"],3,True)])
-    cap_text=[]
-    for arm in (CAP_ARMS[0],CAP_ARMS[-1]):
-        q=by_pair[arm,"C20",1]
-        e=by_energy[arm,"C20"]
-        cap=f(by_early[arm]["limit_s"],0)
-        cap_text.append(f"{cap}秒上限与3秒上限共同达标 {q['both']} 次，3秒版时间减{cap}秒版时间的中位数为 "
-                        f"{f(q['median_saving_s'],3,True)} 秒。{e['common']} 条共同可靠流上的平均能耗变化为 "
-                        f"{f(e['mean_change_pct'],3,True)}%，最大变化为 {f(e['max_change_pct'],3,True)}%。")
+    one,three,five=(by_early[arm] for arm in CAP_ARMS)
+    default_quality=by_pair["C20E1","C20",1]
+    cap_readout=(f"1秒上限的 {one['early_started']} 次触发中有 {one['early_timeout']} 次超时。"
+        f"与3秒上限共同达标的 {default_quality['both']} 次配对中，3秒上限快 "
+        f"{f(-default_quality['median_saving_s'],2)} 秒（中位数）。"
+        f"3秒与5秒上限的实际耗时中位数分别为 {f(three['early_elapsed_s_median'],3)} 和 "
+        f"{f(five['early_elapsed_s_median'],3)} 秒。两组最终能耗在共同可靠的 "
+        f"{by_energy['C20E5','C20']['common']} 条流上逐流持平。")
+    short_loss=by_energy["C20E1","C20"]
+    long_timing=by_pair["C20E5","C20",1]
+    cap_text=(f"在共同可靠流上，1秒上限相对3秒上限的最大能耗退化为 "
+        f"{f(short_loss['max_change_pct'],3)}%。5秒上限与3秒上限共同达标 "
+        f"{long_timing['both']} 次，5秒上限快 {f(long_timing['median_saving_s'],3)} 秒（中位数）。")
     work_rows=[]
     for arm in ("C10","C20","C30",*CAP_ARMS[::2]):
         r=by_early[arm]
@@ -100,12 +112,15 @@ def main():
                "第三章与参照共同流","第三章相对参照均值（%）","第四章与参照共同流",
                "第四章相对参照均值（%）","第四章相对参照最大变化（%）"],energy_rows),
         fixed_text,
+        time_trend,
         "## 20秒内提前调频用多久",
         table(["上限（秒）","触发","完成","超时","恢复","截断","可用时间中位数（秒）","实际耗时中位数（秒）",
                "直接节能中位数（J）","1%达标","固定共同流相对参照（%）"],early_rows),
-        " ".join(cap_text),
+        cap_readout,
+        cap_text,
         "实际可用时间从调频开始算到所选截止时刻。搜索分界可以截短可用时间，调频完成后立即交还搜索。"
-        "直接节能按调频前安全证书减去提前阶段安全输出的能耗计算。未交付安全输出的记录保留为空。",
+        "直接节能按调频前安全证书减去提前阶段安全输出的能耗计算。未交付安全输出的记录保留为空。"
+        "实际耗时包含子进程启动及收尾，可能略高于子进程执行上限。",
         "## 搜索机会与适用范围",
         table(["配置","配额检查中位数","完成窗口扩展中位数","构造与评分（秒）","认证与写入（秒）",
                "恢复后检查中位数","恢复后交付认证中位数","提前结果成为最终解","末段完成/启动"],work_rows),

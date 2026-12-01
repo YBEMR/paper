@@ -16,16 +16,23 @@ bash run.sh formal --freeze <本轮准入冻结提交>
 
 ## 复核已发布的结果
 
+先在冻结物理环境中校验发布包、重算统计及恢复证书。
+
 ```bash
 sha256sum -c SHA256SUMS
-python -B analyze.py
-python -B verify_release.py
-python -B report.py
+export FAST_SCRATCH="$HOME/ch4_inherited312_v1"
+export PYTHONPATH="$FAST_SCRATCH/site"
+"$FAST_SCRATCH/python/bin/python3" -B analyze.py
+"$FAST_SCRATCH/python/bin/python3" -B verify_release.py
+"$FAST_SCRATCH/python/bin/python3" -B report.py
+```
+
+在提供宋体、Times New Roman 及既有 SVG 独立渲染器的运行环境中重新制图和检查。
+
+```bash
 python -B plot.py
 python -B verify_figures.py
 ```
-
-分析和制图使用已归档的交付数据。完整性校验、恢复认证使用冻结物理环境，制图使用宋体与 Times New Roman，独立渲染校验使用既有 PNG/SVG 验证器。历史证据用于输入和运行回归。
 
 恢复指定流与配置的第一重复最终安全排程，目标目录需为空且尚未建立。加 `--step 0` 可恢复首个安全排程。
 

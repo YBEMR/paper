@@ -46,8 +46,11 @@ class Figures:
         fig.canvas.draw()
         for fmt in ("png","svg"):
             meta={"Date":None} if fmt=="svg" else None
-            fig.savefig(self.output/f"{index:02d}_{NAMES[index-1]}.{fmt}",dpi=320,
-                        facecolor="white",metadata=meta)
+            path=self.output/f"{index:02d}_{NAMES[index-1]}.{fmt}"
+            fig.savefig(path,dpi=320,facecolor="white",metadata=meta)
+            if fmt=="svg":
+                lines=path.read_text(encoding="utf-8").splitlines()
+                path.write_bytes(("\n".join(line.rstrip() for line in lines)+"\n").encode())
         plt.close(fig)
 
     def axis(self,ax,zh,en):
@@ -205,6 +208,7 @@ class Figures:
             for j,arms in enumerate((main,CAP_ARMS)):
                 ax=axes[i,j]
                 failures=[]
+                safe_total=0
                 for a in arms:
                     n=0
                     for rep in (1,2,3):
@@ -223,11 +227,16 @@ class Figures:
                                 early=r["stream"]=="early"
                                 ax.plot(x,h,marker="v" if early else "o",ms=3.2,ls="none",
                                         mfc=STEP_COLORS[a] if early else "none",mec=STEP_COLORS[a],alpha=.77)
+                    safe_total+=n
                     if n<3:
                         failures.append(f"{self.arm_label(a,j)} {n}/3")
                 subject=self.label("预算比较","budgets") if j==0 else self.label("提前上限","early caps")
                 self.axis(ax,f"{c} · {subject} · 总能耗（J）",f"{c} · {subject} · Energy (J)")
-                if failures:
+                if not safe_total:
+                    ax.set_yticks([])
+                    ax.text(.5,.51,self.label(f"安全交付 0/{3*len(arms)} 次",f"Safe deliveries 0/{3*len(arms)}"),
+                            ha="center",va="center",transform=ax.transAxes,fontsize=9)
+                elif failures:
                     ax.text(.98,.94,self.label("成功 ","Safe ")+" · ".join(failures),
                             ha="right",va="top",transform=ax.transAxes,fontsize=7)
                 ax.margins(y=.24)
@@ -237,7 +246,7 @@ class Figures:
                     ax.set_xlabel(self.label("真实交付时间（s）","Actual delivery time (s)"))
         handles=[Line2D([],[],color=STEP_COLORS[a],ls=STEP_STYLE[a],label=self.arm_label(a,0)) for a in main]
         handles.extend(Line2D([],[],color=STEP_COLORS[a],ls=STEP_STYLE[a],label=self.arm_label(a,1))
-                       for a in ("C20E1","C20E5"))
+                       for a in CAP_ARMS)
         handles.extend([Line2D([],[],color=".35",ls="none",marker="v",ms=4,label=self.label("提前调频","Early tuning")),
                         Line2D([],[],color=".35",ls="none",marker="o",mfc="none",ms=4,
                                label=self.label("末段调频","Tail tuning"))])

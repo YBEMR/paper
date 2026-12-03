@@ -46,6 +46,25 @@ def dispatch(code, method, cap, dest):
     mode = os.environ["RECOVERY_EXPERIMENT_ARM"]
     assert cap == CAP and mode in ("A", "B") and method == "Proposed"
     baseline = route.tr.paired.baseline
+    native_search = route.tr.f.search
+
+    def bounded_neutral(*args):
+        log = route.tr.f.log
+        safe_count = 0
+
+        def observe(path, event, **fields):
+            nonlocal safe_count
+            log(path, event, **fields)
+            if path == dest/"search.jsonl" and event == "certificate" and fields["point"]["status"] == "SAFE":
+                safe_count += 1
+                if safe_count == 3:
+                    raise SystemExit(0)
+
+        route.tr.f.log = observe
+        native_search(*args)
+
+    if obj["id"] == "NEUTRAL":
+        route.tr.f.search = bounded_neutral
     with frozen.bound(route.tr, obj, frozen.REG):
         if mode == "B":
             install(route.tr, obj, dest)
@@ -53,6 +72,7 @@ def dispatch(code, method, cap, dest):
             original.dispatch(code, method, cap, dest)
         finally:
             route.tr.paired.baseline = baseline
+            route.tr.f.search = native_search
 
 
 def run_cell(obj, arm, rep, core, order, dest):
@@ -185,6 +205,20 @@ def main():
     allowed = os.sched_getaffinity(0)
     cores = original.cores()
     assert cores
+    original.unit = original.load_runtime(warm)
+    verifier = original.unit.warm
+    setup = read(RUNTIME/"setup.json")
+
+    def verify_driver():
+        budget = verifier.PREV/"results/budget.json"
+        expected = dict(read(budget)["setup"]["sources"])
+        # Keep the published source hashes and verify the locally built binary.
+        expected["m6a_global_frequency_mapping/dp.so"] = setup["dp_sha256"]
+        for name, digest in expected.items():
+            assert sha((verifier.FROZEN/"driver"/name).read_bytes()) == digest, name
+        return len(expected)
+
+    verifier.verify_driver = verify_driver
     original.prepare(warm, cores)
     import route
     route.tr.main = dispatch

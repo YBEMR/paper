@@ -1,0 +1,86 @@
+name: Chapter 3 no-safe-seed recovery
+on:
+  push:
+    branches: [codex/ch3-no-safe-recovery]
+    paths: [research/ch3_no_safe_recovery/EXECUTE]
+permissions:
+  contents: write
+concurrency:
+  group: ch3-no-safe-recovery
+  cancel-in-progress: false
+env:
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NUMBA_NUM_THREADS: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  paired:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitignore
+            /research/ch3_no_safe_recovery/
+            /research/ch3_formal_deadline_evaluation/*.py
+            /research/ch3_formal_deadline_evaluation/inputs/
+            /research/ch3_formal_ambient_evaluation/*.py
+            /research/ch3_formal_energy_evaluation/*.py
+            /research/ch3_formal_energy_evaluation/config/runtime_layout.json
+            /research/ch4_unified_efficiency/*.py
+            /research/ch4_unified_efficiency/vendor/
+            /research/ch4_independent_final/*.py
+            /research/ch4_independent_final/registration/
+            /research/ch4_early_direct_confirm/*.py
+            /research/ch4_quota_warm_confirm/*.py
+            /research/ch4_quota_transfer/*.py
+            /research/ch4_quota_transfer/results/budget.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore pinned inputs and verify entry
+        run: |
+          python -m pip install numpy==2.3.5 scipy==1.17.0 numba==0.63.1 llvmlite==0.46.0 psutil==7.2.2 matplotlib==3.10.8
+          python research/ch3_no_safe_recovery/setup_runtime.py "$RUNNER_TEMP/recovery/runtime"
+          printf 'FAST_SCRATCH=%s\nTRANSFER_ROOT=%s\nWARM_ROOT=%s\n' "$RUNNER_TEMP/recovery/runtime/scratch" "$RUNNER_TEMP/recovery/runtime/transfer" "$RUNNER_TEMP/recovery/raw" >> "$GITHUB_ENV"
+      - name: Verify official safe path and recovery
+        run: python -u research/ch3_no_safe_recovery/run.py preflight
+      - name: Run 90 fresh capped cells
+        run: python -u research/ch3_no_safe_recovery/run.py formal
+      - name: Validate deliveries and release the results
+        run: |
+          p=research/ch3_no_safe_recovery
+          python "$p/summarize.py" "$WARM_ROOT" "$p/results"
+          (cd "$p/results" && sha256sum -c SHA256SUMS)
+      - name: Upload the validated batch
+        uses: actions/upload-artifact@v4
+        with:
+          name: ch3-no-safe-recovery
+          path: research/ch3_no_safe_recovery/results/
+          if-no-files-found: error
+      - name: Preserve an interrupted batch locally in the workflow artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ch3-no-safe-recovery-fault
+          path: |
+            ${{ runner.temp }}/recovery/raw/**/*.json
+            ${{ runner.temp }}/recovery/raw/**/*.jsonl
+            ${{ runner.temp }}/recovery/raw/**/stderr.log
+          if-no-files-found: ignore
+      - name: Commit the reviewed experimental output to the experiment branch
+        run: |
+          set -euo pipefail
+          p=research/ch3_no_safe_recovery/results
+          git add -- "$p"
+          git diff --cached --check
+          test -z "$(git diff --cached --name-only | grep -v "^$p/")"
+          git config user.name github-actions\[bot\]
+          git config user.email 41898282+github-actions\[bot\]@users.noreply.github.com
+          git commit -m "Archive 90 paired Chapter 3 recovery runs and verified evidence"
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)" = "$(git rev-parse HEAD)"

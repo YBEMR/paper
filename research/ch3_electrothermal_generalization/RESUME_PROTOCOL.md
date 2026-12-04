@@ -27,3 +27,14 @@
 - 认证沿用连续继承和场景重置的配对。把重置判安全而连续认证判非安全记为潜在误接纳。热时序预测的 250 ms 误差和延拓排序沿用固定池诊断。
 
 运行回执保留求解故障、无安全证书和超时。每模型、同臂同流、同一重复只发放一次。固定池与在线搜索分别给出证据，机制收益不直接相加。
+
+## 复算统计与图件
+
+在本目录运行以下命令即可从已经发放的记录重建汇总。详细连续热证书使用 GitHub 归档中的原生计划与温度轨迹。原始两阶段的运行记录可从附录中的工作流编号核对。
+
+```bash
+python ingest_resume.py --source results/resume/hosted_observations.json.gz --output review
+python analyze_resume.py --cells review/formal_cells.csv --output review
+python resume_appendix.py --tables review --output review/APPENDIX_RESUME_zh.md
+python plot_resume.py --summary review/formal_summary.csv --output review/figures
+```

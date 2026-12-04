@@ -1,6 +1,7 @@
 """Seal new trial receipts and representative physical witnesses from hosted artifacts."""
 
 import argparse
+from collections import defaultdict
 import csv
 import gzip
 import hashlib
@@ -66,10 +67,23 @@ def collect(sources, manifest, output):
         general.extend(p for p in (path/"preparation").glob("*.json") if p.is_file())
         files = list((path/"formal").rglob("*"))
         audit = [p for p in files if p.is_file() and (p.name in (
-            "receipt.json","metric.json","metric_events.json.gz","candidate_groups.jsonl",
-            "beam.jsonl","stderr.log") or p.name.endswith("-matched-beam.csv"))]
-        physics = [p for p in (path/"witnesses").rglob("*") if p.is_file()
-                   and p.name in ("plan.json","certificate.json","trace.npz")]
+            "receipt.json","metric.json","metric_events.json.gz","stderr.log")
+            or p.name.endswith("-matched-beam.csv"))]
+        representatives = defaultdict(list)
+        for row in cells:
+            representatives[row["case"],row["method"]].append(row)
+        physics = []
+        for (case,method),three in sorted(representatives.items()):
+            for row in sorted(three,key=lambda r:(r["safe"]!="1",int(r["repeat"]))):
+                available = path/"witnesses"/case/f"r{row['repeat']}-{method}"
+                choices = sorted(p.parent for p in available.rglob("certificate.json"))
+                if row["safe"]=="1":
+                    chosen = [p for p in choices if p.name in (row["first_plan"],row["best_plan"])]
+                else:
+                    chosen = choices[:1]
+                if chosen:
+                    physics.extend(p/name for p in chosen for name in ("plan.json","certificate.json","trace.npz"))
+                    break
         records += [dict(model=name,role="audit",**compress(output/f"{name}_audit.tar.gz",path,general+audit))]
         if physics:
             observed_witnesses = {str(p.parent) for p in physics if p.name=="certificate.json"}
@@ -77,6 +91,7 @@ def collect(sources, manifest, output):
                              **compress(output/f"{name}_witnesses.tar.gz",path,physics))]
     assert len(observed)==len(expected)==312
     (output/"manifest.json").write_text(json.dumps(dict(formal_cells=len(observed),
+        witness_rule="First safe repeat for each model/flow/method, otherwise the first repeat with an available HOT witness.",
         archives=records),indent=2)+"\n")
     print(f"Sealed {len(records)} archives for {len(observed)} formal receipts.",flush=True)
 

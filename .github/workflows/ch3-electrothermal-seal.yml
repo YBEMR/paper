@@ -1,0 +1,51 @@
+name: Seal electrothermal continuation evidence
+on:
+  push:
+    branches: [codex/ch3-electrothermal-generalization]
+    paths: [research/ch3_electrothermal_generalization/archive_request.json]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  seal:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: driver
+          sparse-checkout: research/ch3_electrothermal_generalization
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47331522577
+          pattern: formal-native-*
+          path: ${{ runner.temp }}/formal-artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47332604391
+          pattern: formal-extended-*
+          path: ${{ runner.temp }}/formal-artifacts
+      - name: Verify receipts and pack selected continuous certificates
+        working-directory: driver
+        run: |
+          set -euo pipefail
+          folder=research/ch3_electrothermal_generalization
+          release="$folder/results/resume_audit"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python "$folder/seal_resume.py" --sources "$RUNNER_TEMP/formal-artifacts" \
+            --matrix "$folder/results/formal_matrix.csv" --output "$release"
+          git diff --exit-code
+          mapfile -t files < <(find "$release" -maxdepth 1 -type f -print | sort)
+          test "${#files[@]}" -ge 14
+          if printf '%s\n' "${files[@]}" | git check-ignore --no-index --stdin; then exit 1; fi
+          git add -- "${files[@]}"
+          git diff --cached --quiet && exit 1
+          git diff --cached --name-only
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m '归档正式续跑回执与代表连续热证书'
+          git push origin HEAD:refs/heads/codex/ch3-electrothermal-generalization
+          git rev-parse HEAD

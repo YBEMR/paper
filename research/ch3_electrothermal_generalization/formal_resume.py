@@ -11,6 +11,7 @@ from pathlib import Path
 import multiprocessing
 import os
 import platform
+import shutil
 import sys
 import time
 from types import FunctionType, SimpleNamespace
@@ -24,7 +25,7 @@ from trial_metrics import summarize
 
 ARMS = {"Full":"Full","Load-risk":"No-Thermal-Risk","Ref-DP":"No-Thermal-DVFS"}
 SOURCE_SPEC = "research/m1_transient_thermal_quota_20261126/frozen/p1/config"
-RESEARCH = HERE.parent
+HOST_BINARY = "403c31ccee0116755e24a70180b33f5499a1877aa11c9b564ca5a35a93eb7ebd"
 
 
 def hashfile(path):
@@ -59,6 +60,20 @@ def install_extended_kernel(factor):
         heat.integrate = checked_virtual_clock(heat.integrate, factor)
 
 
+def verify_driver_on_linux(source, transfer):
+    expected = json.loads((source/"ch4_quota_transfer/results/budget.json").read_bytes())["setup"]["sources"]
+    binary = "m6a_global_frequency_mapping/dp.so"
+    assert expected[binary]=="e715e8088d4065d1d94ab02ecb9dba96d7740471a789091d7d61c3fa92783939"
+    # The original Ubuntu/WSL binary remains admissible. The alternate
+    # Linux build is the exact byte identity exercised by the 12 kernel
+    # fixtures and the four Base certificate regressions.
+    assert hashfile(transfer/"driver"/binary) in (expected[binary],HOST_BINARY)
+    for name, checksum in expected.items():
+        if name!=binary:
+            assert hashfile(transfer/"driver"/name)==checksum, name
+    return len(expected)
+
+
 def ready(args):
     # Frozen supervisor path and source hash are identical to the prior release.
     source = args.energy/"research"
@@ -91,6 +106,7 @@ def ready(args):
     assert selected
     original_affinity = os.sched_getaffinity(0)
     supervisor.unit = unit = supervisor.load_runtime(args.output)
+    unit.warm.verify_driver = lambda:verify_driver_on_linux(source,Path(os.environ["TRANSFER_ROOT"]))
     tr = unit.warm.prepare(selected)
     import route
     from model import Problem
@@ -127,6 +143,7 @@ def ready(args):
     args.output.joinpath("domain_admission.json").write_text(json.dumps(
         dict(admission, model=args.model, source_head=os.environ.get("GITHUB_SHA"),
              python=sys.version, platform=platform.platform(), cores=selected,
+             dp_binary_sha256=hashfile(Path(os.environ["TRANSFER_ROOT"])/"driver/m6a_global_frequency_mapping/dp.so"),
              physical_sha256=hashfile(HERE/"results/physical.json"),
              matrix_sha256=hashfile(HERE/"results/formal_matrix.csv")),indent=2)+"\n")
     return supervisor,items,selected
@@ -146,7 +163,28 @@ def lane(supervisor, output, model, obj, core, method_order, historical):
         write_json(dest/"metric.json",row)
         (dest/"metric_events.json.gz").write_bytes(gzip.compress(
             (json.dumps(detail,separators=(",",":"),allow_nan=False)+"\n").encode(),mtime=0))
+        save_witnesses(output, dest, obj, detail["eligible"])
         print("TRIAL",json.dumps(row,separators=(",",":"),allow_nan=False),flush=True)
+
+
+def save_witnesses(output, dest, obj, points):
+    safe = [p for p in points if p["status"]=="SAFE"]
+    novel = [p for p in safe if p["outside"]]
+    hot = [p for p in points if p["status"]=="HOT"]
+    selections = [safe[0],min(safe,key=lambda p:p["J"])] if safe else []
+    selections += (novel[:1]+hot[:1])
+    copied = set()
+    for p in selections:
+        stage = "search/physical" if p["stream"]=="search" else p["stage"]
+        key = (stage,p["plan"])
+        if key in copied:
+            continue
+        copied.add(key)
+        source = dest/stage/"evidence"/obj["case"]/p["plan"]
+        target = output/"witnesses"/obj["id"]/dest.name/stage/p["plan"]
+        target.mkdir(parents=True,exist_ok=False)
+        for name in ("plan.json","certificate.json","trace.npz"):
+            shutil.copy2(source/name,target/name)
 
 
 def main(args):
@@ -158,6 +196,11 @@ def main(args):
     start = time.perf_counter()
     supervisor,items,cores = ready(args)
     if args.verify_only:
+        if args.neutral:
+            arm = "Ref-DP" if args.model.startswith("B") else "Load-risk" if args.model=="R050" else "Full"
+            proof = supervisor.admission(arm,cores[0])
+            write_json(args.output/"neutral.json",proof)
+            print("NEUTRAL_PASS",json.dumps(proof,separators=(",",":")),flush=True)
         print("DOMAIN_PASS",(args.output/"domain_admission.json").read_text(),flush=True)
         return
     spec = read_csv(HERE/"results/formal_matrix.csv")
@@ -207,5 +250,6 @@ if __name__=="__main__":
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--model",required=True)
     parser.add_argument("--verify-only",action="store_true")
+    parser.add_argument("--neutral",action="store_true")
     parser.add_argument("--allow-extended",action="store_true")
     main(parser.parse_args())

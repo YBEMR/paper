@@ -44,11 +44,26 @@ def envelope(spec, states):
     while norm_exact/v >= 5 or affine_exact/v >= 400:
         v *= 2
     assert v<=8
+    # Even a ledger cut at every 0.1 ms tick has at most one native
+    # panel per tick because this study uses factors no larger than 8.
+    panels, duration = 163010, Fraction(163010,10000)
+    unit = Fraction(1,2**53)
+    gamma = (panels+12)*unit/(1-(panels+12)*unit)
+    total_w = sum(power_envelope)+Fraction(3,10)
+    sum_beta = sum(max(abs(Fraction(s[3])*beta) for s in node) for node in states)
+    t_bound = Fraction(2,10**12)+panels*Fraction(3,10**12)
+    e_bound = (duration*sum_beta*t_bound +
+               (panels*Fraction(2,10**12)+Fraction(1,10**10))/v +
+               4*gamma*duration*total_w + Fraction(1,10**10))
+    if v>1:
+        assert e_bound<Fraction(1,10**6)
     return dict(clock_factor=v, full_norm_per_s=float(norm_exact), full_affine_K_per_s=float(affine_exact),
                 virtual_norm_per_s=float(norm_exact/v),virtual_affine_K_per_s=float(affine_exact/v),
                 model_range_C=[20,100],minimum_state_power_W=float(minimum_power),
                 minimum_conductance_row_margin_W_K=float(cooling), idle_steady_error_upper_C=float(idle_error),
-                maximum_abs_watts_over_proof_domain=float(sum(power_envelope)),
+                maximum_abs_watts_over_proof_domain=float(total_w), maximum_panels=panels,
+                terminal_temperature_roundoff_upper_C=float(t_bound),
+                full_horizon_energy_error_upper_J=float(e_bound),
                 physical_state_guard_C=150,virtual_derivative_guard_K_s=1000)
 
 

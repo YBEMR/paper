@@ -1,0 +1,211 @@
+"""Continue the registered experiment with the original cold solver and supervisor."""
+
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+import csv
+from fractions import Fraction
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import multiprocessing
+import os
+import platform
+import sys
+import time
+from types import FunctionType, SimpleNamespace
+
+import numpy as np
+
+from physics import all_states, load_electrical, parameters, precheck
+from replay_pool import HERE, read_csv, write_csv, write_json
+from trial_metrics import summarize
+
+
+ARMS = {"Full":"Full","Load-risk":"No-Thermal-Risk","Ref-DP":"No-Thermal-DVFS"}
+SOURCE_SPEC = "research/m1_transient_thermal_quota_20261126/frozen/p1/config"
+RESEARCH = HERE.parent
+
+
+def hashfile(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def bind_problem(problem, model):
+    """Apply physics only at the shared native problem boundary."""
+    original = problem.__init__
+    g,c,initial = (np.array(model[k],dtype=float) for k in ("G_W_K","C_J_K","initial_C"))
+    beta = model["beta_factor"]
+
+    def initialized(p,*args,**kwargs):
+        original(p,*args,**kwargs)
+        p.G,p.cap,p.initial = (v.copy() for v in (g,c,initial))
+        if beta != 1:
+            p.idle = {k:(w,b*beta) for k,(w,b) in p.idle.items()}
+            p.profile = {k:(d,w,b*beta) for k,(d,w,b) in p.profile.items()}
+            scale = Fraction(beta)
+            p.exact = {k:(w,b*scale,q,c*scale) for k,(w,b,q,c) in p.exact.items()}
+            p.idle_beta *= beta
+        assert np.max(np.abs((p.G-np.diag(p.idle_beta))@(p.initial-p.ta)-p.idle35))<1e-11
+
+    problem.__init__ = initialized
+    return original
+
+
+def install_extended_kernel(factor):
+    if factor != 1:
+        import heat
+        from taylor_clock import checked_virtual_clock
+        heat.integrate = checked_virtual_clock(heat.integrate, factor)
+
+
+def ready(args):
+    # Frozen supervisor path and source hash are identical to the prior release.
+    source = args.energy/"research"
+    sys.path.insert(0,str(source/"ch3_formal_energy_evaluation"))
+    sys.path.insert(0,str(args.ablation/"research/ch3_formal_ablation"))
+    import ablation_switches as switches
+    import run_formal as supervisor
+    prior = {d["id"]:d for d in json.loads((source/"ch4_independent_final/registration/cases.json").read_bytes())["cases"]}
+    registration = json.loads((HERE/"registration.json").read_bytes())
+    items = [prior[x["id"]] for x in registration["flows"]]
+    for declared, registered in zip(registration["flows"],items):
+        assert declared["word"]==registered["word"] and declared["requests"]==registered["requests"]
+        assert declared["sha256"]==registered["input_sha256"]==hashfile(
+            source/"ch4_independent_final/registration/inputs"/registered["input"])
+    profiles = Path(os.environ["FAST_SCRATCH"])/"nt"/SOURCE_SPEC
+    frozen, idle, busy = load_electrical(profiles)
+    frozen_models = json.loads((HERE/"results/physical.json").read_bytes())
+    model = frozen_models[args.model]
+    check = precheck(args.model,parameters(frozen)[args.model],frozen,idle,busy)
+    for key in ("G_W_K","C_J_K","initial_C","beta_max_W_K","no_feedback_tau_s"):
+        assert np.allclose(check[key],model[key],rtol=0,atol=2e-7), key
+    # The compiler is an independently recorded host build. All frozen input
+    # bytes and the native DP exhaustive reference checks are still enforced.
+    assert check["valid"]
+    from taylor_clock import envelope
+    admission = envelope(model,all_states(idle,busy))
+    ratio = admission["clock_factor"]
+    assert ratio==1 or args.allow_extended
+    selected = supervisor.cores()
+    assert selected
+    original_affinity = os.sched_getaffinity(0)
+    supervisor.unit = unit = supervisor.load_runtime(args.output)
+    tr = unit.warm.prepare(selected)
+    import route
+    from model import Problem
+    from mechanism import Case
+    assert route.FROZEN_MAIN is tr.main
+    assert tr.m.RUN[0].e.p1.Problem is Problem and tr.m.RUN[1].Problem is Problem
+    native = unit.control.monitored
+    unit.control.monitored = FunctionType(
+        native.__code__,dict(native.__globals__,subprocess=SimpleNamespace(Popen=unit.warm.WarmChild)),
+        native.__name__,native.__defaults__)
+    tr.m.u2.CASES = items
+    tr.m.u2.REG = tr.m.RUN[0].REG = unit.REG
+    saved = bind_problem(Problem, model)
+    try:
+        flow = tr.m.RUN[0].Flow("LL",35,"BINDING_LL_T35",args.output/"binding")
+        eng = tr.m.RUN[1].Engine(flow.p.case,args.output/"binding-engine")
+        for p in (flow.p,eng.p):
+            assert np.array_equal(p.G,model["G_W_K"]) and np.array_equal(p.cap,model["C_J_K"])
+            assert np.array_equal(p.initial,model["initial_C"])
+            assert np.allclose(p.idle_beta,model["idle_beta_W_K"],atol=1e-15,rtol=0)
+        idle_moment = np.r_[flow.p.idle35,flow.p.idle_beta]
+        assert np.max(np.abs(flow.propagate(flow.p.initial,idle_moment,.25)-flow.p.initial))<1e-9
+        assert np.array_equal(np.asarray(flow.args[10])[:,0],flow.p.idle_beta)
+        assert isinstance(flow,Case)
+    finally:
+        Problem.__init__ = saved
+    def dispatch(code, arm, cap, dest):
+        bind_problem(Problem, model)
+        install_extended_kernel(ratio)
+        switches.install(tr,ARMS[arm],dest)
+        supervisor.dispatch(code,"Proposed",cap,dest)
+    tr.main = dispatch
+    os.sched_setaffinity(0,original_affinity)
+    args.output.joinpath("domain_admission.json").write_text(json.dumps(
+        dict(admission, model=args.model, source_head=os.environ.get("GITHUB_SHA"),
+             python=sys.version, platform=platform.platform(), cores=selected,
+             physical_sha256=hashfile(HERE/"results/physical.json"),
+             matrix_sha256=hashfile(HERE/"results/formal_matrix.csv")),indent=2)+"\n")
+    return supervisor,items,selected
+
+
+def lane(supervisor, output, model, obj, core, method_order, historical):
+    case = obj["id"]
+    path = output/"formal"/case
+    path.mkdir(parents=True,exist_ok=False)
+    for i,(repeat,arm) in enumerate(method_order,1):
+        dest = path/f"r{repeat}-{arm}"
+        before = time.perf_counter()
+        receipt = supervisor.monitored(case,arm,repeat,dest,core,i)
+        row, detail = summarize(dest,obj,receipt,historical)
+        row["model"] = model
+        row["summarized_after_s"] = time.perf_counter()-before
+        write_json(dest/"metric.json",row)
+        (dest/"metric_events.json.gz").write_bytes(gzip.compress(
+            (json.dumps(detail,separators=(",",":"),allow_nan=False)+"\n").encode(),mtime=0))
+        print("TRIAL",json.dumps(row,separators=(",",":"),allow_nan=False),flush=True)
+
+
+def main(args):
+    args.energy = args.energy.resolve()
+    args.ablation = args.ablation.resolve()
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True,exist_ok=False)
+    os.environ["WARM_ROOT"] = str(args.output)
+    start = time.perf_counter()
+    supervisor,items,cores = ready(args)
+    if args.verify_only:
+        print("DOMAIN_PASS",(args.output/"domain_admission.json").read_text(),flush=True)
+        return
+    spec = read_csv(HERE/"results/formal_matrix.csv")
+    declared = [(r["case"],r["method"],int(r["repeat"])) for r in spec if r["model"]==args.model
+                and r["execution"]=="unissued" and r["budget_s"]=="60"]
+    assert len(set(declared))==len(declared)==24
+    old = {case["id"]:set() for case in items}
+    for case in old:
+        with gzip.open(HERE/f"results/details/pool_manifest/{case}.csv.gz","rt",encoding="utf-8") as stream:
+            old[case] = {x["plan"] for x in csv.DictReader(stream)}
+        assert old[case]
+    with (args.output/"issued.lock").open("x") as stream:
+        stream.write(str(os.environ.get("GITHUB_SHA","local"))+"\n")
+    global _LANE
+    _LANE = (supervisor,args.output,args.model)
+    for offset in range(0,len(items),len(cores)):
+        with ProcessPoolExecutor(min(len(cores),len(items)-offset),
+                                 mp_context=multiprocessing.get_context("fork")) as pool:
+            futures = []
+            for j,obj in enumerate(items[offset:offset+len(cores)],offset):
+                orders = []
+                for rep in (1,2,3):
+                    arms = sorted(arm for case,arm,r in declared if case==obj["id"] and rep==r)
+                    assert len(arms)==2
+                    if (j+rep)%2:
+                        arms.reverse()
+                    orders.extend((rep,arm) for arm in arms)
+                futures.append(pool.submit(run_lane,obj,cores[j-offset],orders,old[obj["id"]]))
+            for future in futures:
+                future.result()
+    records = [json.loads(file.read_bytes()) for file in sorted(args.output.glob("formal/*/*/metric.json"))]
+    assert {(r["case"],r["method"],r["repeat"]) for r in records}==set(declared)
+    write_csv(args.output/"cells.csv",records)
+    result = dict(model=args.model, count=len(records), new_nominal_s=60*len(records),
+                  actual_wall_s=time.perf_counter()-start, cpu_s=sum(r["cpu_s"] for r in records))
+    write_json(args.output/"runtime_account.json",result)
+    print("COMPLETED",json.dumps(result),flush=True)
+
+
+def run_lane(*args):
+    return lane(*_LANE,*args)
+
+
+if __name__=="__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("energy","ablation","output"):
+        parser.add_argument("--"+name,type=Path,required=True)
+    parser.add_argument("--model",required=True)
+    parser.add_argument("--verify-only",action="store_true")
+    parser.add_argument("--allow-extended",action="store_true")
+    main(parser.parse_args())

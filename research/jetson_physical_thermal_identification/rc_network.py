@@ -52,6 +52,51 @@ def step(model, initial, heat_w, ambient_c, duration_s):
     return eq + expm(a * duration_s) @ (initial - eq)
 
 
+def check_energy_balance(system, capacities, initial, heat_w, ambient_c, duration):
+    """Compare exact stored energy and input minus ambient heat flow."""
+    k, a, b_heat, b_ambient = system
+    equilibrium = np.linalg.solve(-a, b_heat @ heat_w + b_ambient * ambient_c)
+    final = step(system, initial, heat_w, ambient_c, duration)
+    integral_t = equilibrium * duration + np.linalg.solve(a, final - initial)
+    energy_into_environment = k.sum(axis=1) @ (integral_t - ambient_c * duration)
+    error = abs(capacities @ (final - initial) - (heat_w.sum() * duration
+                                                  - energy_into_environment))
+    assert error <= 1e-8
+    return float(error)
+
+
+def xavier_steady_witnesses(balanced, concentrated):
+    """Show opposite GPU/DLA ordering with the same two TTP constraints.
+
+    Reference load assumptions are illustrative: equal fifths and CPU-only.
+    The TTP is fixed. This is the top heat path, without the board path.
+    """
+    nodes = ["CPU", "GPU", "DLA", "PVA", "DRAM", "spreader"]
+    topology = {"nodes": nodes, "links": [[name, "spreader"] for name in nodes[:-1]]
+                + [["spreader", "ambient"]]}
+    shared = (5 * balanced - concentrated) / 4
+    local_cpu = concentrated - shared
+    assert shared > 0 and local_cpu > 0
+    loads = np.array([np.r_[np.full(5, 0.2), 0.], np.eye(6)[0]])
+    witnesses = []
+    for gpu_scale, dla_scale in ((0.9, 0.4), (0.4, 0.9)):
+        r = np.r_[local_cpu * np.array([1, gpu_scale, dla_scale, 0.55, 0.7]), shared]
+        capacities = np.ones(6)
+        network = linear_model(topology, capacities, 1 / r)
+        dc = np.linalg.inv(network[0])
+        gains = (loads @ dc)[:, :5].max(axis=1)
+        np.testing.assert_allclose(gains, [balanced, concentrated], atol=1e-12)
+        witnesses.append({
+            "R_links_K_W": r.tolist(),
+            "local_GPU_minus_DLA_diagonal_K_W": float(dc[1, 1] - dc[2, 2]),
+            "balanced_and_concentrated_hotspot_K_W": gains.tolist(),
+            "energy_balance_error_J": check_energy_balance(
+                network, capacities, np.full(6, 25.), loads[1], 25., 0.25),
+        })
+    return {"illustrative_only": True, "fixed_boundary": "TTP", "topology": topology,
+            "witnesses": witnesses}
+
+
 def run_audit(parameters):
     """Check implementation and compute quantities supported by references."""
     reference = parameters["references"]
@@ -73,6 +118,10 @@ def run_audit(parameters):
     fraction = -np.expm1(-times[:, None] / fast_tau)
     fraction_difference = np.abs(fraction[:, 0] - fraction[:, 1])
 
+    lump_topology = {"nodes": ["lump"], "links": [["lump", "ambient"]]}
+    lump_network = linear_model(lump_topology, [capacity], [g])
+    lump_balance = check_energy_balance(lump_network, np.array([capacity]),
+                                        np.array([25.]), np.array([1.]), 25., 1.)
     fixtures = {}
     for label, topology in parameters["models"].items():
         n = len(topology["nodes"])
@@ -100,6 +149,8 @@ def run_audit(parameters):
         assert np.all(np.linalg.inv(k) > 0)
         fixtures[label] = {"nodes": n, "conductances": len(conductances),
                            "stable": True, "heating_shifting_cooling_checks": True,
+                           "energy_balance_error_J": check_energy_balance(
+                               system, capacities, warm, np.eye(n)[1], 25., 1.),
                            "same_dc_when_all_heat_capacities_doubled": True}
 
     return {
@@ -114,6 +165,7 @@ def run_audit(parameters):
             "tau_s": tau,
             "elapsed_to_95_percent_s": -tau * np.log(0.05),
             "unit_heat_step_fraction_0p25s": -np.expm1(-0.25 / tau),
+            "energy_balance_error_J": lump_balance,
         },
         "hypothetical_unit_gain_fast_modes": {
             "tau_s": fast_tau.tolist(),
@@ -122,6 +174,8 @@ def run_audit(parameters):
             "absolute_response_fraction_difference": fraction_difference.tolist(),
         },
         "software_fixtures": fixtures,
+        "xavier_top_path_steady_feasibility_witnesses": xavier_steady_witnesses(
+            package["balanced_theta_j_tp_K_W"], package["concentrated_theta_j_tp_K_W"]),
     }
 
 

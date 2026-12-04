@@ -29,7 +29,8 @@ fig = plt.figure(figsize=(6.8, 5.1), facecolor="white")
 grid = fig.add_gridspec(2, 2, height_ratios=[.9, 1.1], hspace=.10, wspace=.05)
 axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[0, 1]), fig.add_subplot(grid[1, :])]
 
-for ax, (name, topology) in zip(axes, MODELS.items()):
+for ax, name in zip(axes, POSITIONS):
+    topology = MODELS[name]
     positions = POSITIONS[name]
     for left, right in topology["links"]:
         x, y = zip(positions[left], positions[right])

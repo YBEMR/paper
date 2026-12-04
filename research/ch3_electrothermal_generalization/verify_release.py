@@ -4,7 +4,6 @@ from collections import Counter
 import csv
 import gzip
 import hashlib
-from pathlib import Path
 from xml.etree import ElementTree
 
 from PIL import Image
@@ -49,6 +48,12 @@ def verify():
         assert counts==[int(r[k]) for k in ("safe","hot","out_of_model","unresolved")]
         assert sum(counts)==int(r["pool"])
     assert sum(results.values())==18494
+    history = read_csv(OUT/"historical_dp_pairs.csv")
+    complete = [r for r in history if r["both_certified"]=="1"]
+    assert len(history)==28 and len(complete)==20
+    assert len({r["starting_plan"] for r in complete})==9
+    assert Counter((r["thermal_status"],r["reference_status"]) for r in complete)=={
+        ("SAFE","SAFE"):11, ("SAFE","HOT"):6, ("HOT","HOT"):3}
     figures_en = sum(p.stem.endswith("_en") for p in figures)
     assert figures_en==len(figures)-figures_en==12
     print(f"Verified {len(manifest)} files, {len(figures)} figures, {len(index)} model/flow conditions.")

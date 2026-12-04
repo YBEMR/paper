@@ -51,7 +51,8 @@ def main(language):
             font_manager.fontManager.addfont(str(font))
     plt.rcParams.update({"font.family":["SimSun","Times New Roman","DejaVu Serif"] if zh
                          else ["Times New Roman","DejaVu Serif"],
-                         "font.size":9,"axes.unicode_minus":False,"svg.fonttype":"none"})
+                         "font.size":9,"axes.unicode_minus":False,"svg.fonttype":"none",
+                         "svg.hashsalt":"ch3_electrothermal_generalization"})
     title = lambda chinese,english: chinese if zh else english
     summary = {(r["model"],r["case"]):r for r in read_csv(OUT/"pool_summary.csv")}
     phys = read_json(OUT/"physical.json")
@@ -119,17 +120,28 @@ def main(language):
     fig.supylabel(title("温度（°C）","Temperature (°C)"),fontsize=9)
     write(fig,"04_inheritance_trajectory",language)
 
-    fig,ax = plt.subplots(figsize=(6.10,2.75),layout="constrained")
+    fig,(ax,dp_ax) = plt.subplots(1,2,figsize=(6.10,2.8),layout="constrained")
     group = [("B000",0),("B050",.5),("Base",1.),("B200",2)]
-    for case,color,marker in zip(CASES,COLORS,MARKERS):
+    pairs = read_csv(OUT/"historical_dp_pairs.csv")
+    for j,(case,color,marker) in enumerate(zip(CASES,COLORS,MARKERS)):
         delta = [float(summary[m,case]["min_energy_diagnostic_J"]) for m,_ in group]
         ax.plot([x[1] for x in group],np.array(delta)-delta[0],color=color,marker=marker,
                 linewidth=1.3,markersize=4,label=case)
+        matched = [r for r in pairs if r["case"]==case and r["both_certified"]=="1"]
+        for row in matched:
+            unfilled = row["reference_status"]!="SAFE" or row["thermal_status"]!="SAFE"
+            dp_ax.scatter(j,1000*float(row["thermal_minus_reference_full_J"]),marker=marker,
+                          facecolors="none" if unfilled else color,edgecolors=color,s=23,zorder=3)
     ax.set_xticks([x[1] for x in group])
     ax.set_xlabel(title("温度功耗系数倍率","Temperature power coefficient multiplier"))
     ax.set_ylabel(title("共同池最低能耗变化（J）","Change in fixed-pool minimum energy (J)"))
-    ax.legend(ncols=2,frameon=False)
-    axis_setup(ax)
+    ax.legend(ncols=2,frameon=False,fontsize=8)
+    dp_ax.axhline(0,color="#545b65",linestyle="--",linewidth=.8)
+    dp_ax.set_xticks(np.arange(len(CASES)),CASES)
+    dp_ax.set_xlabel(title("B100 原始参数同起点配对","B100 matched-start pairs"))
+    dp_ax.set_ylabel(title("热感知减参考调频（mJ）","Thermal minus reference DP (mJ)"))
+    for panel in (ax,dp_ax):
+        axis_setup(panel)
     write(fig,"05_feedback_fixed_pool",language)
 
     fig,ax = plt.subplots(figsize=(6.10,3.0),layout="constrained")

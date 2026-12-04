@@ -12,6 +12,8 @@ python replay_pool.py --energy-checkout /path/to/energy --profiles /path/to/mech
 python resolve_ambiguous.py --energy-checkout /path/to/energy --output results
 python check_bindings.py --energy-checkout /path/to/energy --p1 /path/to/mechanism/frozen/p1 --runtime /path/to/new-binding-runtime --output results
 python summarize.py
+python historical_dp.py --energy-checkout /path/to/energy --ablation-checkout /path/to/frozen-ablation \
+  --source-manifest /path/to/released/historical_dp_sources.csv
 python plot.py
 python archive.py
 python verify_release.py
@@ -31,4 +33,4 @@ python pair_dp.py --energy-checkout /path/to/energy --mechanism /path/to/mechani
 
 [正式矩阵](results/formal_matrix.csv)列出各模型、流、方法和重复。Base 的 36 次复用冻结正式消融原始逐次表，源 Git blob 为 `07c020906dd095688f796ec6681f53fe08e80c60`。可靠流沿用三次至少两次按时交付。新配置的 312 次登记为未发放。要发放正式端到端批次，运行器需保有原生的 Linux 监督计时语义，并在搜索与最终认证共用同一模型绑定后通过见证复算。四个快速或强耦合变体触发原生 Taylor 认证器常数限制，保留完整物理条件，需先验证扩展证明范围的连续认证实现。不同运行器或执行宿主的 60 秒首解和覆盖数据分别报告。
 
-本次结果把热容扫描下的 250 ms 误差和 1 秒风险排序作为固定连续账本的离线测量。逐窗风险可用于观察预测区分能力。正式搜索中的候选生成、亲本和束剪枝仍需新配置上的正式路径日志。温度功耗反馈图用共同池能耗监测反馈强度，正式 DP 收益以实际配对入口的回执为依据。
+本次结果把热容扫描下的 250 ms 误差和 1 秒风险排序作为固定连续账本的离线测量。逐窗风险可用于观察预测区分能力。正式搜索中的候选生成、亲本和束剪枝仍需新配置上的正式路径日志。反馈图同时展示共同池和 B100 的历史同起点配对。历史入口按日志的 Git blob 核验 24 份源文件。

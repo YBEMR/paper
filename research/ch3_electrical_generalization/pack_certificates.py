@@ -38,7 +38,13 @@ def run(args):
         pairs = detail["optimization_pairs"]
         if pairs:
             optimization[packet.parent.relative_to(root).as_posix()] = pairs
-    out = dict(model=args.model, receipts=receipts, examples=examples, members=members,optimization=optimization)
+    metadata = {}
+    for filename in ("admission.json","runtime_account.json","pair_account.json","preparation/kernels.json"):
+        path = root/filename
+        if path.is_file():
+            metadata[filename] = json.loads(path.read_bytes())
+    out = dict(model=args.model,receipts=receipts,examples=examples,members=members,
+               optimization=optimization,metadata=metadata)
     packed = gzip.compress(json.dumps(out,separators=(",",":"),sort_keys=True,allow_nan=False).encode(),mtime=0)
     data = base64.b64encode(packed).decode()
     # Bounded lines keep the packaged evidence accessible in a decoded hosted job log.

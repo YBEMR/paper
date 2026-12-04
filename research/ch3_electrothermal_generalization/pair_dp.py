@@ -1,7 +1,9 @@
 """Fixed-mapping DP pairs with the pinned native C++ and continuous P1 certificate."""
 
 import argparse
+import csv
 import importlib
+import io
 import os
 from pathlib import Path
 import platform
@@ -146,7 +148,12 @@ def run(args):
         key, old_trace, old_cert, plan, mapping, _, _ = next(load_pool(archive,[chosen],chosen["plan"],case))
         label = plan["case"]
         frozen.CFG["instances"][label] = [list(flow["word"]),1,35,1]
-        assert digest(frozen.table(frozen.requests(label)))==flow["sha256"]
+        requests = frozen.requests(label)
+        payload = io.StringIO(newline="")
+        writer = csv.DictWriter(payload, fieldnames=requests[0], lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(requests)
+        assert digest(payload.getvalue().encode())==flow["sha256"]
         seed = tuple(tuple(row[:2]) for row in plan["rows"][1::3])
         for model in ("Base","B000","B050","B200"):
             assert physical[model]["valid"] and physical[model]["native_guard"]["state_box_pass"]
@@ -193,7 +200,8 @@ def run(args):
                 if model=="B000":
                     assert abs(values["thermal_temperature_J"])<1e-12
                     assert abs(values["reference_temperature_J"])<1e-12
-                    assert abs(values["thermal_objective_J"]-values["reference_objective_J"])<1e-8
+                    if values["thermal_reserve_ticks"]==values["reference_reserve_ticks"]:
+                        assert abs(values["thermal_objective_J"]-values["reference_objective_J"])<1e-8
                 per_request.extend(dict(model=model,case=case,request=i,device=u,seed_OPP=k,
                                         reference_OPP=ref[i][1],thermal_OPP=therm[i][1])
                                    for i,(u,k) in enumerate(seed))

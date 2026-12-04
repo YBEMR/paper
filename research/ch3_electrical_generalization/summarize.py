@@ -130,7 +130,8 @@ def summarize_formal(jobs, out, identities):
         write_csv(out/"unobserved.csv",[dict(zip(("model","group","case","method","repeat"),x)) for x in missing])
     write_json(out/"run_ledger.json",dict(jobs=hosts,expected_cells=len(declared),recorded_cells=len(seen),
                nominal_recorded_seconds=60*len(seen),actual_cpu_seconds=sum(r["cpu_s"] for r in cells),
-               unobserved=len(missing), outcomes=dict(Counter(r["outcome"] for r in cells))))
+               unobserved=len(missing), outcomes=dict(Counter(r["outcome"] for r in cells)),
+               stop_reasons=dict(Counter(r["stop"] for r in cells))))
     return cells
 
 
@@ -169,6 +170,7 @@ def coverage_and_pairs(cells, out):
             search_legal=sum(r["search_legal"] for r in raw),search_certified_unique_by_trial=nsearch,
             search_hot_unique_by_trial=hsearch,search_hot_ratio=hsearch/nsearch if nsearch else "",
             certified=all_cert,hot=sum(r["hot"] for r in raw),faults=sum(r["outcome"]=="fault" for r in raw),
+            out_of_model=sum(r["out_of_model"] for r in raw),unresolved=sum(r["unresolved"] for r in raw),
             **{f"reliable_at_{t}":sum(row[f"reliable_at_{t}"]==1 for row in rows) for t in CUTS}))
     pairs = []
     by_trial = {(r["model"],r["group"],r["case"],r["repeat"],r["method"]):r for r in cells}

@@ -40,7 +40,7 @@ def summarize(directory, case, receipt, historical):
     cutoff = 55 if any(p["stream"]=="search" and p["status"]=="SAFE" and
                        p["t"] is not None and p["t"]<min(55,end) for p in certificates) else end
     delivered = sorted((p for p in certificates if p["t"] is not None and
-                        p["t"]<=(cutoff if p["stream"]=="search" else end)),key=lambda p:p["t"])
+                        p["t"]<=(min(end,cutoff) if p["stream"]=="search" else end)),key=lambda p:p["t"])
     safe = [p for p in delivered if p["status"]=="SAFE"]
     outside = [p for p in safe if p["outside"]]
     ladder = []
@@ -70,7 +70,8 @@ def summarize(directory, case, receipt, historical):
             after = event["point"]
             applied.append(dict(seed=seed["plan"],new=after["plan"],seed_status=seed["status"],
                                 new_status=after["status"],before_J=seed["J"],after_J=after["J"],
-                                before_E35_J=seed["e35"],after_E35_J=after["e35"],
+                                before_E35_J=seed["J"]-seed["energy"]["temperature_J"],
+                                after_E35_J=after["e35"],
                                 before_temperature_J=seed["energy"]["temperature_J"],
                                 after_temperature_J=after["energy"]["temperature_J"]))
     row = dict(case=receipt["case"],method=receipt["arm"],repeat=receipt["rep"],order=receipt["order"],
@@ -87,6 +88,34 @@ def summarize(directory, case, receipt, historical):
                **{"safe_at_"+str(t):int(bool(safe) and safe[0]["t"]<=t) for t in CUTS})
     for k in COMPONENTS:
         row[k] = last["energy"][k] if last else None
+    candidate_groups = events(directory/"candidate_groups.jsonl")
+    row.update(search_groups=len(candidate_groups),
+               search_legal=sum(group["valid"] for group in candidate_groups),
+               dp_certified_proposals=len(applied),
+               dp_hot_to_safe=sum(p["seed_status"]=="HOT" and p["new_status"]=="SAFE" for p in applied),
+               dp_safe_to_hot=sum(p["seed_status"]=="SAFE" and p["new_status"]=="HOT" for p in applied))
     return row,dict(eligible=delivered,incumbents=ladder,optimization_pairs=applied,
                     all_certificates=len(certificates),installation=events(directory/"bindings.jsonl"),
                     last_search_event=search[-1] if search else None)
+
+
+def beam_comparison(left,right):
+    def by_window(path):
+        result = defaultdict(list)
+        for e in events(path/"beam.jsonl"):
+            result[e["width"],e["window"]].append(e)
+        return {(width,window,index):e for (width,window), rows in result.items()
+                for index,e in enumerate(rows)}
+    a,b = by_window(left),by_window(right)
+    rows = []
+    for width,window,index in sorted(a.keys() & b.keys()):
+        key = (width,window,index)
+        sa,sb = ({s["id"]:s for s in row[key]["states"]} for row in (a,b))
+        common = sa.keys() & sb.keys()
+        # The identity comparison concerns surviving native beam states.
+        # A different parent history can also change the available candidates.
+        rows.append(dict(width=width,window=window,visit=index,full_pool=a[key]["pool"],
+                         other_pool=b[key]["pool"],full_kept=len(sa),other_kept=len(sb),
+                         common_kept=len(common),jaccard=len(common)/len(sa.keys()|sb.keys()),
+                         identical_order=int(list(sa)==list(sb))))
+    return rows

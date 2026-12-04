@@ -20,7 +20,7 @@ import numpy as np
 
 from physics import all_states, load_electrical, parameters, precheck
 from replay_pool import HERE, read_csv, write_csv, write_json
-from trial_metrics import summarize
+from trial_metrics import beam_comparison, summarize
 
 
 ARMS = {"Full":"Full","Load-risk":"No-Thermal-Risk","Ref-DP":"No-Thermal-DVFS"}
@@ -118,12 +118,17 @@ def ready(args):
         native.__code__,dict(native.__globals__,subprocess=SimpleNamespace(Popen=unit.warm.WarmChild)),
         native.__name__,native.__defaults__)
     tr.m.u2.CASES = items
-    tr.m.u2.REG = tr.m.RUN[0].REG = unit.REG
+    api = tr.m.RUN[0]
+    tr.m.u2.REG = api.REG = unit.REG
     saved = bind_problem(Problem, model)
     try:
-        flow = tr.m.RUN[0].Flow("LL",35,"BINDING_LL_T35",args.output/"binding")
+        # This cached object owns the GPU/CPU/NPU slope arrays subsequently
+        # reused by each native Flow. Recreate it under the same binding.
+        api.template.cache_clear()
+        template = api.template()
+        flow = api.Flow("LL",35,"BINDING_LL_T35",args.output/"binding")
         eng = tr.m.RUN[1].Engine(flow.p.case,args.output/"binding-engine")
-        for p in (flow.p,eng.p):
+        for p in (template.p,flow.p,eng.p):
             assert np.array_equal(p.G,model["G_W_K"]) and np.array_equal(p.cap,model["C_J_K"])
             assert np.array_equal(p.initial,model["initial_C"])
             assert np.allclose(p.idle_beta,model["idle_beta_W_K"],atol=1e-15,rtol=0)
@@ -140,9 +145,11 @@ def ready(args):
         supervisor.dispatch(code,"Proposed",cap,dest)
     tr.main = dispatch
     os.sched_setaffinity(0,original_affinity)
+    cpu_lines = Path("/proc/cpuinfo").read_text().splitlines()
+    cpu = next((line.split(":",1)[1].strip() for line in cpu_lines if line.startswith("model name")),"unknown")
     args.output.joinpath("domain_admission.json").write_text(json.dumps(
         dict(admission, model=args.model, source_head=os.environ.get("GITHUB_SHA"),
-             python=sys.version, platform=platform.platform(), cores=selected,
+             python=sys.version, platform=platform.platform(), cpu_model=cpu, cores=selected,
              dp_binary_sha256=hashfile(Path(os.environ["TRANSFER_ROOT"])/"driver/m6a_global_frequency_mapping/dp.so"),
              physical_sha256=hashfile(HERE/"results/physical.json"),
              matrix_sha256=hashfile(HERE/"results/formal_matrix.csv")),indent=2)+"\n")
@@ -165,6 +172,15 @@ def lane(supervisor, output, model, obj, core, method_order, historical):
             (json.dumps(detail,separators=(",",":"),allow_nan=False)+"\n").encode(),mtime=0))
         save_witnesses(output, dest, obj, detail["eligible"])
         print("TRIAL",json.dumps(row,separators=(",",":"),allow_nan=False),flush=True)
+    if any(arm=="Load-risk" for _,arm in method_order):
+        for rep in (1,2,3):
+            pair = beam_comparison(path/f"r{rep}-Full",path/f"r{rep}-Load-risk")
+            if pair:
+                write_csv(path/f"r{rep}-matched-beam.csv",pair)
+            info = dict(case=case,model=model,repeat=rep,windows=len(pair),
+                        changed=sum(not r["identical_order"] for r in pair),
+                        no_shared_paths=sum(not r["common_kept"] for r in pair))
+            print("BEAM",json.dumps(info,separators=(",",":")),flush=True)
 
 
 def save_witnesses(output, dest, obj, points):
@@ -194,6 +210,19 @@ def main(args):
     args.output.mkdir(parents=True,exist_ok=False)
     os.environ["WARM_ROOT"] = str(args.output)
     start = time.perf_counter()
+    if not args.verify_only:
+        if args.launch is None:
+            raise ValueError("a new formal run must match the frozen launch registration")
+        launch = json.loads(args.launch.read_bytes())
+        assert (args.model in launch["models"] and launch["cells"]==24*len(launch["models"])
+                and launch["cell_budget_seconds"]==60)
+        assert hashfile(HERE/"registration.json")==launch["registration_sha256"]
+        assert hashfile(HERE/"results/formal_matrix.csv")==launch["formal_matrix_sha256"]
+        assert launch["extended"]==args.allow_extended
+        if args.allow_extended:
+            proof = HERE/"results/extended_clock_domain.json"
+            assert hashfile(proof)==launch["extended_clock_proof_sha256"]
+            assert json.loads(proof.read_bytes())["certificates_checked"]==16
     supervisor,items,cores = ready(args)
     if args.verify_only:
         if args.neutral:
@@ -252,4 +281,5 @@ if __name__=="__main__":
     parser.add_argument("--verify-only",action="store_true")
     parser.add_argument("--neutral",action="store_true")
     parser.add_argument("--allow-extended",action="store_true")
+    parser.add_argument("--launch",type=Path)
     main(parser.parse_args())

@@ -2,16 +2,20 @@
 
 import argparse
 import collections
+from fractions import Fraction
 import gzip
-import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import time
 
+for variable in ("OMP_NUM_THREADS","MKL_NUM_THREADS","OPENBLAS_NUM_THREADS","NUMBA_NUM_THREADS"):
+    os.environ[variable] = "1"
 import numpy as np
 
 from electrical import HERE, THERMAL, install_problem, install_reference_common, variants
+from electrical import profile_key
 from pair_dp import replay_causal
 from physics import replay, TICKS_PER_S
 from replay_pool import add_observation_ticks, classify, digest, load_pool, read_csv, read_json, write_json
@@ -31,6 +35,39 @@ def physical_ledger(engine, plan, reconstruct, ledger, problem_module):
     independent,check = problem_module.independent_events(engine.p,rows,low)
     assert switches==check and np.array_equal(events,independent)
     return rows,low,events
+
+
+def power_conversions(base, new):
+    """Exact new coefficients for every frozen native node state.
+
+    The lowest-idle output column is separately tracked for each held OPP.
+    """
+    formats = [{} for _ in range(4)]
+    for old,newly in zip(base,new):
+        stage,u,k = profile_key(old)
+        assert (stage,u,k)==profile_key(newly)
+        values = lambda row: tuple(float(Fraction(row[x])) for x in
+                                  ("idle_W","idle_slope","busy_W","busy_slope"))
+        b,beta,p,slope = values(old)
+        d,delta,q,sigma = values(newly)
+        switch = 1.5 if u<2 else 3.
+        pairs = [((b,beta,b),(d,delta,d)),((b+switch,beta,b),(d+switch,delta,d)),
+                 ((p,slope,b),(q,sigma,d))]
+        for source,dest in pairs:
+            assert formats[u].setdefault(source,dest)==dest
+    return formats
+
+
+def state_ids(events):
+    return [np.unique(events[:,[2+u,6+u,10+u]],axis=0,return_inverse=True) for u in range(4)]
+
+
+def revalue(events, states, conversion):
+    result = events[:,:14].copy()
+    for u,(rows,index) in enumerate(states):
+        target = np.asarray([conversion[u][tuple(r)] for r in rows])
+        result[:,[2+u,6+u,10+u]] = target[index]
+    return result
 
 
 def diagnostic(events, model, resets):
@@ -71,6 +108,7 @@ def run(args):
     old_init = model.Problem.__init__
     install_reference_common(preflight.Engine)
     bindings = {name:read_csv(args.precheck/f"{name}.csv") for name in records}
+    maps = {name:power_conversions(bindings["Base"],rows) for name,rows in bindings.items()}
     checked = collections.Counter()
     matrices = variants()
     for spec in selected_flows:
@@ -80,10 +118,17 @@ def run(args):
         saved = set()
         engines = {}
         with gzip.open(target,"wt",encoding="utf-8",newline="\n") as stream:
-            for key,old_events,cert,plan,mapping,_,record in load_pool(archive,history,available[case],case):
+            for index,(key,old_events,cert,plan,mapping,_,record) in enumerate(
+                    load_pool(archive,history,available[case],case)):
+                if not args.start_index<=index<args.stop_index:
+                    continue
                 label = plan["case"]
                 preflight.CFG["instances"][label] = [list(word),1,35,1]
                 base_timing = old_events[:,:2]
+                states = state_ids(old_events)
+                archive_rows = [tuple(r) for r in plan["rows"]]
+                archive_low = frozenset(map(tuple,plan["low"]))
+                legal_units = None
                 for name,variant in matrices.items():
                     if name=="Base" and key!=available[case]:
                         continue
@@ -103,7 +148,16 @@ def run(args):
                                       schedule_mode="fixed_map_frequency_rebuilt" if rebuild
                                       else "original_timing_retained")
                     try:
-                        built = physical_ledger(engine,plan,rebuild,ledger,model)
+                        if rebuild:
+                            built = physical_ledger(engine,plan,True,ledger,model)
+                        else:
+                            if legal_units is None:
+                                legal_units,_,_ = model.transitions(engine.p,archive_rows,archive_low)
+                            events = revalue(old_events,states,maps[name])
+                            if index==args.start_index or name=="Base":
+                                native = physical_ledger(engine,plan,False,ledger,model)
+                                assert np.array_equal(native[2],events)
+                            built = archive_rows,archive_low,events
                     except model.Invalid as error:
                         record_out["timing_failure"] = str(error)
                         built = None
@@ -116,7 +170,7 @@ def run(args):
                             assert len(rows)==3*len(mapping)
                             assert np.array_equal(events[:,:2],base_timing)
                         assert [r[:2] for r in rows[1::3]]==[tuple(r[:2]) for r in plan["rows"][1::3]]
-                        native_units,_,_ = model.transitions(engine.p,rows,low)
+                        native_units = model.transitions(engine.p,rows,low)[0] if rebuild else legal_units
                         metrics,trajectory = diagnostic(events,info,resets)
                         utilization = [sum(e-s for s,e,_,_ in work)/engine.p.horizon for work in native_units]
                         record_out.update(metrics, npu_A=sum(u==3 and t=="A" for u,t in zip(mapping,engine.types)),
@@ -142,6 +196,7 @@ def run(args):
         print("POOL",case,dict((m+":"+s,n) for (m,c,s),n in checked.items() if c==case),flush=True)
     write_json(output/"ledger.json",dict(
         archived_pool_definition="Prior thermal generalization Stage A exact archived schedule selection",
+        start_index=args.start_index,stop_index=args.stop_index,
         formal_runs_issued=0, seconds=time.perf_counter()-start,
         counts=[dict(model=m,case=c,status=s,count=n) for (m,c,s),n in sorted(checked.items())]))
 
@@ -151,5 +206,7 @@ if __name__=="__main__":
     for name in ("energy","mechanism","precheck","output"):
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--only",nargs="+")
+    parser.add_argument("--start-index",type=int,default=0)
+    parser.add_argument("--stop-index",type=int,default=1_000_000)
     parser.add_argument("--flow",choices=("N02","N09","N12","N06"))
     run(parser.parse_args())

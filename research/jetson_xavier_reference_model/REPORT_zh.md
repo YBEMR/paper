@@ -1,5 +1,7 @@
 # Jetson AGX Xavier 可运行电热参考模型
 
+五域动态 RC 家族、108 次第三章适用性试验及连续重载结果见 [最新研究报告](DYNAMIC_REPORT_zh.md)。本文记录此前的四区参考构造。
+
 **本轮建成 17 个可运行的 Xavier 多节点配置及一个 CAuWS 单节点模型。** 推荐 `central_pcb` 复算 NVIDIA 的稳态设计点，用 `weak_cauws_pcb` 和四个简化的静室配置研究较慢的连续热积累。证据支持“受 AGX Xavier 官方封装参数和公开整机热拟合约束的参考仿真”。局部热容、GPU/CV 互热、实际边界与 250 ms 温度预测仍未在指定 32GB 实机上辨识。证据分级沿用上轮口径，封装条件和整机拟合约束属 B 级，局部动态属 C 级。第三章迁移暂缓，下一步的判据是同一块板卡上有独立 GPU／CV 激励、同步功耗温度和足够的时间分辨率。 [冻结资料核查](https://github.com/YBEMR/paper/tree/0d414e4cb650d29a941c7f4feaeccc8dd76b7caa/research/jetson_physical_thermal_identification) · [硬件验证记录](hardware_validation.json)
 
 ## 参考边界和模型构造

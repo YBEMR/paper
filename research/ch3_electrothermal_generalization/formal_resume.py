@@ -53,11 +53,16 @@ def bind_problem(problem, model):
     return original
 
 
-def install_extended_kernel(factor):
+def install_extended_kernel(api, factor):
     if factor != 1:
         import heat
         from taylor_clock import checked_virtual_clock
-        heat.integrate = checked_virtual_clock(heat.integrate, factor)
+        # The template self-test stores a native alias imported by value.
+        # Bind that alias and the certify path to the same guarded kernel.
+        warm_kernel = api.e.case_for.__globals__["env_case"].__globals__
+        native = heat.integrate
+        assert warm_kernel["integrate"] is native
+        heat.integrate = warm_kernel["integrate"] = checked_virtual_clock(native, factor)
 
 
 def verify_driver_on_linux(source, transfer):
@@ -120,6 +125,7 @@ def ready(args):
     tr.m.u2.CASES = items
     api = tr.m.RUN[0]
     tr.m.u2.REG = api.REG = unit.REG
+    install_extended_kernel(api,ratio)
     saved = bind_problem(Problem, model)
     try:
         # This cached object owns the GPU/CPU/NPU slope arrays subsequently
@@ -140,7 +146,6 @@ def ready(args):
         Problem.__init__ = saved
     def dispatch(code, arm, cap, dest):
         bind_problem(Problem, model)
-        install_extended_kernel(ratio)
         switches.install(tr,ARMS[arm],dest)
         supervisor.dispatch(code,"Proposed",cap,dest)
     tr.main = dispatch

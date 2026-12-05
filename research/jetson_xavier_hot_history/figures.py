@@ -39,7 +39,8 @@ def frontier(l):
                            s=24,c=COLORS[j],marker=marker,linewidths=.9)
             data=sorted([(float(r["energy_J"]),float(r["hot_hi_C"])) for r in z if r["frontier"]=="True"])
             if data:
-                ax.plot(*zip(*data),color="#49545C",linestyle="--",linewidth=.9)
+                ax.plot(*zip(*data),color="#262D32",linestyle="--",linewidth=.9,marker="D",
+                        markerfacecolor="none",markeredgewidth=1.,markersize=7.5,zorder=5)
             if boundary=="B":
                 ax.axhline(80,color="#5C5753",linestyle=":",linewidth=.75)
             ax.set_title(f"{boundary} · {names[name]}",fontsize=10)
@@ -47,7 +48,8 @@ def frontier(l):
     axs[0,0].legend(handles=[
          Line2D([0],[0],color="#49545C",marker="o",linestyle="none",label=l("安全","Safe")),
          Line2D([0],[0],color="#49545C",marker="x",linestyle="none",label=l("超温","Hot")),
-         Line2D([0],[0],color="#49545C",linestyle="--",label=l("非支配前沿","Frontier"))],
+         Line2D([0],[0],color="#262D32",linestyle="none",marker="D",markerfacecolor="none",
+                label=l("非支配点","Nondominated"))],
          loc="upper left",fontsize=8,ncol=1)
     fig.supxlabel(l("完整系统周期能耗（J/周期）","Complete-system energy (J/cycle)"))
     fig.supylabel(l("周期结区峰温上界（°C）","Periodic junction peak upper bound (°C)"))

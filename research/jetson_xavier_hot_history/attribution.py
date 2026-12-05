@@ -62,14 +62,16 @@ def extended():
     _,_,models,_=inputs()
     rows,cycles=[],{}
     groups={}
+    represented=set()
     for k,r in frozen.items():
         m,h,flow,rep,arm=k.split("/")
         if h=="Hnear" and r.get("safe") and r.get("witness"):
+            cell=(m,h,flow,arm)
+            if cell in represented:
+                continue
+            represented.add(cell)
             prefix=(m,h,flow,r["witness"])
-            if prefix not in groups:
-                groups[prefix]=[k]
-            elif not any(s.split("/")[-1]==arm for s in groups[prefix]):
-                groups[prefix].append(k)
+            groups.setdefault(prefix,[]).append(k)
     for tag,owners in groups.items():
         model,h,flow,dig=tag
         name="/".join(tag)

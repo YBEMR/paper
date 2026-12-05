@@ -87,8 +87,23 @@ def main():
         inversions[boundary]=pairs
     past=list(csv.DictReader((SOURCE/"xavier_trials_summary.csv").open(encoding="utf8")))
     assert len(past)==108
+    reset_pool=[]
+    for model,groups in pool.items():
+        for flow in C.FLOWS:
+            idle={r["id"]:r for r in groups["H0/"+flow]}
+            for age in ("H600L","H120","H240","Hnear"):
+                if age+"/"+flow not in groups:
+                    continue
+                pairs=[(r,idle[r["id"]]) for r in groups[age+"/"+flow]
+                       if "hot_hi_C" in r and "hot_hi_C" in idle[r["id"]]]
+                reset_pool.append({"model":model,"history":age,"flow":flow,"compared":len(pairs),
+                    "hot_to_safe_by_reset":sum(a["status"]=="hot" and b["status"]=="safe" for a,b in pairs),
+                    "unresolved_to_safe_by_reset":sum(a["status"]=="unresolved" and b["status"]=="safe"
+                                                       for a,b in pairs),
+                    "max_peak_delta_C":max(a["hot_hi_C"]-b["hot_hi_C"] for a,b in pairs)})
     table("paired_cells.csv",paired)
     table("coverage.csv",rows)
+    table("pool_reset.csv",reset_pool)
     write("summary.json",{"formal":split,"past":{"rows":len(past),"safe":sum(x["safe"]=="True" for x in past)},
           "outside":extras,"rank_reversals":inversions,
           "reset_hot_to_safe":sum(r["reset_false_hot"] for r in rows),

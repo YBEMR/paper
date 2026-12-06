@@ -108,7 +108,7 @@ def run_cases(profile,cases,*,deadline_bounds=False,output=None,methods=None):
         (out/(cid+".json.gz")).write_bytes(gzip.compress(raw,mtime=0))
         print(cid,[(k,round(r["certificates"][v["winner"]]["J"],3) if v["winner"] else None) for k,v in r["methods"].items() if k!="Proposed-no-joint"],flush=True)
 
-def solve_records(profile,cases,*,deadline_bounds=False,methods=None):
+def solve_records(profile,cases,*,deadline_bounds=False,methods=None,mapping_policy=None):
     """Yield records for one four-task profile in a fresh interpreter."""
     assert cases and all(c["profile"]==profile for c in cases)
     entries={}
@@ -136,7 +136,7 @@ def solve_records(profile,cases,*,deadline_bounds=False,methods=None):
         return dispatch(j,H,entry,scores,rho)
     x.dispatch=dispatch4
     for c in cases:
-        r=formal.solve_case(c,CFG["methods"] if methods is None else methods)
+        r=formal.solve_case(c,CFG["methods"] if methods is None else methods,mapping_policy=mapping_policy)
         winners={v["winner"] for v in r["methods"].values() if v["winner"]}
         r["plans"]={k:r["plans"][k] for k in sorted(winners)}
         yield r

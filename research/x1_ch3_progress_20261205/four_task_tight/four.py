@@ -99,6 +99,17 @@ def run(profile,ids,*,deadline_bounds=False,output=None,methods=None):
     run_cases(profile,cases,deadline_bounds=deadline_bounds,output=output,methods=methods)
 
 def run_cases(profile,cases,*,deadline_bounds=False,output=None,methods=None):
+    out=HERE/"results" if output is None else output
+    out.mkdir(parents=True,exist_ok=True)
+    for r in solve_records(profile,cases,deadline_bounds=deadline_bounds,methods=methods):
+        assert r["history"]["safe"]
+        cid=r["case"]["id"]
+        raw=json.dumps(r,default=x.cm.serial,separators=(",",":"),allow_nan=False).encode()
+        (out/(cid+".json.gz")).write_bytes(gzip.compress(raw,mtime=0))
+        print(cid,[(k,round(r["certificates"][v["winner"]]["J"],3) if v["winner"] else None) for k,v in r["methods"].items() if k!="Proposed-no-joint"],flush=True)
+
+def solve_records(profile,cases,*,deadline_bounds=False,methods=None):
+    """Yield records for one four-task profile in a fresh interpreter."""
     assert cases and all(c["profile"]==profile for c in cases)
     entries={}
     for c in cases:
@@ -124,16 +135,11 @@ def run_cases(profile,cases,*,deadline_bounds=False,output=None,methods=None):
         if scores.shape[0]==2:scores=np.tile(scores[0],(4,1))
         return dispatch(j,H,entry,scores,rho)
     x.dispatch=dispatch4
-    out=HERE/"results" if output is None else output
-    out.mkdir(parents=True,exist_ok=True)
     for c in cases:
         r=formal.solve_case(c,CFG["methods"] if methods is None else methods)
-        assert r["history"]["safe"]
         winners={v["winner"] for v in r["methods"].values() if v["winner"]}
         r["plans"]={k:r["plans"][k] for k in sorted(winners)}
-        raw=json.dumps(r,default=x.cm.serial,separators=(",",":"),allow_nan=False).encode()
-        (out/(c["id"]+".json.gz")).write_bytes(gzip.compress(raw,mtime=0))
-        print(c["id"],[(k,round(r["certificates"][v["winner"]]["J"],3) if v["winner"] else None) for k,v in r["methods"].items() if k!="Proposed-no-joint"],flush=True)
+        yield r
         plant.cache.clear()
 
 if __name__=="__main__":

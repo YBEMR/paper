@@ -54,7 +54,7 @@ def check_entry():
             ref_path=(HERE/"controls"/(tag+"_MixedPrefix.json.gz")) if tag==hot["run"] else evidence(tag,"MixedPrefix")
             ref=read(ref_path);query=Path(tmp)/"input.json";out=Path(tmp)/"out.json"
             query.write_text(json.dumps(c))
-            subprocess.run([sys.executable,"-X","utf8",str(HERE/"solve.py"),"--config",str(query),"--out",str(out)],check=True)
+            subprocess.run([sys.executable,"-X","utf8",str(HERE/"solve.py"),"--config",str(query),"--out",str(out),"--map-rule","MixedPrefix"],check=True)
             v=json.loads(out.read_bytes())
             assert v["winner"]==ref["winner"] and v["status"]==ref["status"] and v["jobs_hash"]==ref["jobs_hash"]
             if v["winner"]:

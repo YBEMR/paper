@@ -31,11 +31,11 @@ if __name__=="__main__":
             with tempfile.TemporaryDirectory() as td:
                 out=Path(td)/"delivery.json"
                 subprocess.run([sys.executable,"-X","utf8",str(PROJECT/"final_algorithm/algorithm.py"),
-                                "--case",query,"--out",str(out)],check=True)
+                                "--case",query,"--out",str(out),"--map-rule","Adaptive"],check=True)
                 result=json.loads(out.read_bytes())
             expected=expected or reg[query]
         else:
-            result=solve(query)
+            result=solve(query,map_rule="Adaptive")
         assert result["status"]==expected["status"] and (result["winner"] or "")==expected["winner"]
         if result["winner"]:
             assert abs(result["certificate"]["J"]-float(expected["J"]))<1e-7

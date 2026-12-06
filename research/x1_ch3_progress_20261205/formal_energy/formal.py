@@ -190,7 +190,7 @@ def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20,mapp
                 if not direct:
                     pool,raw=active_policy.screen(paths,ms,modes,j,H,entry,x.cm.replay,start+600.)
                     selected=active_policy.choose(pool,"cap",limit)
-                    stats.update(screened=len(pool),screen_attempts=raw,policy="Unique+Potential" if search_rule in ("Mixed","MixedPrefix") else "Cap2+Potential")
+                    stats.update(screened=len(pool),screen_attempts=raw,policy="Unique+Potential" if search_rule in ("Mixed","MixedPrefix","MixedPrefix384") else "Cap2+Potential")
                 paths=[(v["score"],*v["path"]) for v in selected]
                 ready={tuple(v["path"]):v["plan"] for v in selected}
             if search_rule and not diversify:

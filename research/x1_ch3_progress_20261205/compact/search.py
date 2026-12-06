@@ -1,13 +1,22 @@
 """Budget-matched simplifications of the frozen Chapter 3 candidate search."""
+import json
+from functools import partial
+from pathlib import Path
+
 from mapspace.search import MapSearch
 from mapping_diversity import policy
 from synthesis.routing import repeated_mix
 
-RULES = ("KeepAnchors", "Lean", "Unified", "SingleCap", "OneWindow", "Minimal", "Bracket", "Prefix", "Mixed", "MixedPrefix", "LeanPrefix")
+PROFILE = json.loads((Path(__file__).resolve().parents[1] / "final_algorithm/frozen_profile.json").read_bytes())
+FROZEN_RULE = PROFILE["map_rule"]
+
+RULES = (FROZEN_RULE, "KeepAnchors", "Lean", "Unified", "SingleCap", "OneWindow", "Minimal", "Bracket", "Prefix", "Mixed", "MixedPrefix", "LeanPrefix")
 
 
 def local_options(rule, capacity_grid):
     """Only the quota menu changes; hardware capacity and deadlines are frozen."""
+    if rule == FROZEN_RULE:
+        return {"capacities": tuple(PROFILE["capacities_ticks"])}
     if rule=="Bracket":
         return {"capacities":(max(capacity_grid),min(capacity_grid))}
     if rule in ("SingleCap", "OneWindow", "Minimal"):
@@ -40,14 +49,24 @@ class RecipeRepresentatives:
         return policy.choose(pool,"unique",limit)
 
 
-def compact_policy(counts):
+class FrozenRecipeRepresentatives(RecipeRepresentatives):
+    screen = staticmethod(partial(policy.screen, max_checks=PROFILE["max_checks"]))
+
+
+def compact_policy(counts, *, frozen=False):
     """The deployed policy has a single structural decision for both dimensions."""
     if repeated_mix(counts):
-        return ForecastSearch(first_window=True), {"route": "direct"}
-    return RecipeRepresentatives, {"route": "recipe_representatives"}
+        search = ForecastSearch(first_window=True)
+        if frozen:
+            search.max_checks = PROFILE["max_checks"]
+        return search, {"route": "direct"}
+    representatives = FrozenRecipeRepresentatives if frozen else RecipeRepresentatives
+    return representatives, {"route": "recipe_representatives"}
 
 
 def candidates(rule, inherited, counts):
+    if rule == FROZEN_RULE:
+        return compact_policy(counts, frozen=True)
     if rule=="MixedPrefix":
         return compact_policy(counts)
     if rule=="Mixed" and not repeated_mix(counts):

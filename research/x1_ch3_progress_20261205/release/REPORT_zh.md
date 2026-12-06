@@ -1,10 +1,12 @@
 # 第三章正式算法 MixedPrefix 定型与实验报告
 
+本报告记录 1,536 次检查的 MixedPrefix 定型实验。当前默认参数与论文图表的源数据以[冻结报告](../freeze/REPORT_zh.md)为准。
+
 第三章正式求解器采用 `4d85c5f` 锁定的 MixedPrefix。冻结平台上，正式矩阵的 88 个工况中交付 85 个安全排程，与原完整算法相同。相对四种文献适配基线，在各自共同安全工况上按工况等权计算，平均节能 2.144% 至 23.506%；给 CAuWS 和 Niknafs 增加相同的全流调频能力后，平均差距缩小至 0.193% 和 0.179%。后两项更能反映候选生成和提名本身带来的增益。[逐工况比较](baseline_pairs.csv) · [分面板汇总](baseline_summary.csv)
 
 ## 1　正式入口与认证口径
 
-正式入口为 `final_algorithm/algorithm.py`，命令行、隔离进程的 `solve(case)` 和单画像批处理 `records(cases)` 均默认 MixedPrefix。已有脚本使用的 `compact/solve.py` 指向同一实现。原完整算法以 `--map-rule Adaptive` 调用，前一阶段的代码、报告、数据与选择记录可在母提交查阅。使用示例在本报告末尾。[正式入口](../final_algorithm/algorithm.py) · [统一数学说明](../compact/MATH_zh.md) · [完整算法研究档案](../synthesis/REPORT_zh.md)
+正式入口为 `final_algorithm/algorithm.py`，命令行、隔离进程的 `solve(case)` 和单画像批处理 `records(cases)` 在本实验版本中均默认采用 1,536 次检查的 MixedPrefix。已有脚本使用的 `compact/solve.py` 指向同一实现。原完整算法以 `--map-rule Adaptive` 调用，前一阶段的代码、报告、数据与选择记录可在母提交查阅。使用示例在本报告末尾。[正式入口](../final_algorithm/algorithm.py) · [统一数学说明](../compact/MATH_zh.md) · [完整算法研究档案](../synthesis/REPORT_zh.md)
 
 两类和四类任务共用候选策略。重复且有变化的场景使用自由映射枚举与重复菜单联选，取前 20 个时序合法的不同映射。其余流从有界配方池中优先为不同映射各保留一个实现，再按原顺序补位。有安全种子时按认证能耗减预测可回收能量选取不同映射；若种子全部超温且热史有效，则按峰温及能耗提名。全流调频联合选择频档与执行时刻，每个获选排程通过同一连续温度认证器。
 
@@ -73,8 +75,8 @@ PHHI 下，正式算法的完整求解晚于 Zhou，首次安全证书则略早�
 本次使用 Windows、Python 3.12.4、NumPy 1.26.4、SciPy 1.13.1、Numba 0.61.2；绘图使用 Matplotlib 3.10 和 pandas 2.3.1。在 `research/x1_ch3_progress_20261205` 下运行。命令行可接受登记工况名或 `--config` JSON；`--out` 写入带排程和证书的结果。单位为 J、°C、s，调度内部使用 0.1 ms tick。
 
 ```sh
-python final_algorithm/algorithm.py --case four_mix_8 --out official.json
-python final_algorithm/algorithm.py --case PHHI@49.6 --out recovered.json
+python final_algorithm/algorithm.py --map-rule MixedPrefix --case four_mix_8 --out official.json
+python final_algorithm/algorithm.py --map-rule MixedPrefix --case PHHI@49.6 --out recovered.json
 python final_algorithm/algorithm.py --case D1_25 --map-rule Adaptive --out archived_full.json
 python release/tables.py
 python release/timing.py report

@@ -40,6 +40,7 @@ def matrix(plant,p,b,seconds):
 
 class MapSearch:
     first_window=False
+    max_checks=1536
     potential=staticmethod(policy.potential)
 
     def __init__(self,rule,*,linked=None,spread=None):
@@ -86,7 +87,7 @@ class MapSearch:
         pool=[];seen=set();attempts=0;enumerated=0;clock=perf_counter()
         thermal=plant.beta*np.repeat(ini[1:3],[8,4])
         for path in paths:
-            if perf_counter()>=deadline or attempts>=1536 or len(pool)>=self.pool_capacity(limit):break
+            if perf_counter()>=deadline or attempts>=self.max_checks or len(pool)>=self.pool_capacity(limit):break
             enumerated+=1
             if path in seen:continue
             seen.add(path)

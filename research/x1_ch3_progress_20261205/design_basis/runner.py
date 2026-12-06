@@ -93,7 +93,7 @@ def configure(arm, ctx):
         pool = int(arm[4:]) if arm.startswith("Pool") else 128
         screen=source_variant(policy.screen,[("1536",str(scans)),("==128",f"=={pool}")])
         apply(search.RecipeRepresentatives,"screen",staticmethod(screen))
-        apply(MapSearch,"map_candidates",source_variant(MapSearch.map_candidates,[("attempts>=1536",f"attempts>={scans}")]))
+        apply(MapSearch,"max_checks",scans)
     elif arm.startswith("Seed"):
         limit=int(arm[4:])
         func=formal.solve_case

@@ -68,7 +68,7 @@ def configure(cfg, ctx, tracing):
     if (cfg["pool"],cfg["checks"])!=(128,1536):
         screen=source_variant(policy.screen,[("1536",str(cfg["checks"])),("==128",f"=={cfg['pool']}")])
         apply(search.RecipeRepresentatives,"screen",staticmethod(screen))
-        apply(MapSearch,"map_candidates",source_variant(MapSearch.map_candidates,[("attempts>=1536",f"attempts>={cfg['checks']}")]))
+        apply(MapSearch,"max_checks",cfg["checks"])
     if cfg["seeds"]!=20:
         original=formal.solve_case
         apply(formal,"solve_case",partial(original,seed_limit=cfg["seeds"]))

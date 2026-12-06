@@ -55,7 +55,7 @@ def entry(cases):
             f=PROJECT/("compact/solve.py" if mode=="alias" else "final_algorithm/algorithm.py")
             output=Path(temp)/"result.json"
             cmd=[sys.executable,"-X","utf8",str(f),"--case",tag,"--out",str(output)]
-            if mode=="Adaptive":cmd.extend(["--map-rule",mode])
+            cmd.extend(["--map-rule","Adaptive" if mode=="Adaptive" else "MixedPrefix"])
             subprocess.run(cmd,check=True)
             v=json.loads(output.read_bytes())
             r=old[tag] if mode=="Adaptive" else cases[tag]

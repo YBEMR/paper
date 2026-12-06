@@ -1,4 +1,4 @@
-"""Formal Chapter 3 MixedPrefix solver. Use --map-rule Adaptive for the archived full algorithm."""
+"""Formal Chapter 3 MixedPrefix solver. Use --map-rule MixedPrefix for the 1,536-check reference."""
 import argparse
 import gzip
 import json
@@ -9,7 +9,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent
-OFFICIAL_RULE = "MixedPrefix"
+OFFICIAL_RULE = json.loads((HERE / "frozen_profile.json").read_bytes())["map_rule"]
 
 
 def read_json(path):

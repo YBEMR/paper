@@ -9,10 +9,10 @@ def signature(mode):
     return int.from_bytes(np.packbits(mode>=8).tobytes(),"little")
 
 
-def screen(paths, menus, modes, jobs, horizon, entry, replay, deadline=float("inf")):
+def screen(paths, menus, modes, jobs, horizon, entry, replay, deadline=float("inf"), *, max_checks=1536):
     """Bound timing-only screening, retaining the original thermal order and feasible plans."""
     pool=[];seen=set();raw=0
-    for score,*path in islice(paths,1536):
+    for score,*path in islice(paths,max_checks):
         if perf_counter()>=deadline:break
         raw+=1
         mode=np.concatenate([stage[menu[i]] for menu,stage,i in zip(menus,modes,path)])

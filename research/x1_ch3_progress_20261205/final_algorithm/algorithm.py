@@ -32,7 +32,7 @@ def registered_cases():
     return cases
 
 
-def records(cases, methods=("Proposed",), *, frozen=False):
+def records(cases, methods=("Proposed",), *, frozen=False, map_rule=None):
     """Internal batch interface. All cases must share one dimension and electrical profile."""
     sys.path.insert(0, str(PROJECT / "four_task_tight"))
     import four
@@ -53,14 +53,21 @@ def records(cases, methods=("Proposed",), *, frozen=False):
     if len(profiles) != 1:
         raise ValueError("Run each dimension and electrical profile in a separate worker")
     dim, profile = profiles.pop()
+    search=None
+    if map_rule is not None:
+        if frozen:
+            raise ValueError("Choose one mapping policy")
+        sys.path.insert(0,str(PROJECT))
+        from mapspace.search import MapSearch
+        search=MapSearch(map_rule)
     if dim == 4:
         sys.path.insert(0,str(PROJECT))
         from mapping_diversity import policy
         results = four.solve_records(profile, cases, deadline_bounds=True, methods=methods,
-                                     mapping_policy=None if frozen else policy)
+                                     mapping_policy=search or (None if frozen else policy))
     else:
         menu = partial(formal.menu, deadline_bounds=True)
-        results = (formal.solve_case(c, methods, menu) for c in cases)
+        results = (formal.solve_case(c, methods, menu, mapping_policy=search) for c in cases)
     for result in results:
         winners = {m["winner"] for m in result["methods"].values()}
         result["plans"] = {k: p for k, p in result["plans"].items() if k in winners}
@@ -87,11 +94,13 @@ def delivery(result):
                 diagnosis=diagnosis, search=result["methods"].get("Proposed"))
 
 
-def solve(case, *, frozen=False):
+def solve(case, *, frozen=False, map_rule=None):
     """Return the schedule and its full-flow certificate, or a classified failure."""
     command=[sys.executable, "-X", "utf8", __file__, "--worker"]
     if frozen:
         command.append("--frozen")
+    if map_rule is not None:
+        command.extend(["--map-rule",map_rule])
     proc = subprocess.run(command,
                           input=json.dumps(case), capture_output=True, encoding="utf8")
     if proc.returncode:
@@ -106,6 +115,7 @@ def main():
     group.add_argument("--config", type=Path, help="JSON in the registered case format")
     group.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--map-rule",choices=("MapEnergy","MapPotential","MapSpread","MapShared"))
     parser.add_argument("--frozen",action="store_true",help="Use the pre-diversity four-class policy")
     args = parser.parse_args()
     if args.worker:
@@ -117,7 +127,7 @@ def main():
         if case is None:
             parser.error("Unknown case ID")
     # The CLI already runs in a fresh process. The importable API starts its own.
-    record = next(records([case], frozen=args.frozen))
+    record = next(records([case], frozen=args.frozen,map_rule=args.map_rule))
     from platform_x1 import cm
     encoded = json.dumps(delivery(record), default=cm.serial, allow_nan=False)
     if args.out:

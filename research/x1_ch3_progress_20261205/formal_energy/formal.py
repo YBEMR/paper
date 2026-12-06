@@ -148,17 +148,24 @@ def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20,mapp
             ms,modes,_=menus(analytic)
             source={"CAuWS+joint":"CAuWS-based","Niknafs+joint":"Niknafs-based",
                     "Reference-rank":"Reference","Reference-objective":"Proposed"}.get(arm,arm)
-            if source not in ranks:
-                from multirank import rank_scenes
-                rank=rank_pairs if len(ms)==2 else rank_scenes
-                ranks[source]=rank(ms,plant,ini,case["scene_s"],source)
-            ranked,meta=ranks[source]
-            stats.update(meta);limit=seed_limit if arm in ENHANCED else 24
-            paths=ranked.iter_until(start+600.) if multiple else ranked
+            direct=diversify and hasattr(mapping_policy,"map_candidates")
+            limit=seed_limit if arm in ENHANCED else 24
+            if direct:
+                selected,meta=mapping_policy.map_candidates(ms,modes,j,H,entry,plant,ini,case,limit,start+600.)
+                stats.update(meta)
+            else:
+                if source not in ranks:
+                    from multirank import rank_scenes
+                    rank=rank_pairs if len(ms)==2 else rank_scenes
+                    ranks[source]=rank(ms,plant,ini,case["scene_s"],source)
+                ranked,meta=ranks[source]
+                stats.update(meta)
+                paths=ranked.iter_until(start+600.) if multiple else ranked
             if diversify:
-                pool,raw=mapping_policy.screen(paths,ms,modes,j,H,entry,x.cm.replay,start+600.)
-                selected=mapping_policy.choose(pool,"cap",limit)
-                stats.update(screened=len(pool),screen_attempts=raw,policy="Cap2+Potential")
+                if not direct:
+                    pool,raw=mapping_policy.screen(paths,ms,modes,j,H,entry,x.cm.replay,start+600.)
+                    selected=mapping_policy.choose(pool,"cap",limit)
+                    stats.update(screened=len(pool),screen_attempts=raw,policy="Cap2+Potential")
                 paths=[(v["score"],*v["path"]) for v in selected]
                 ready={tuple(v["path"]):v["plan"] for v in selected}
             for _,*path in paths:
@@ -180,7 +187,7 @@ def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20,mapp
                 rec["methods"]["Proposed-no-joint"]=dict(winner=best(),certs=len(seen),attempts=stats["attempts"],
                     timing_failures=stats["timing_failures"],events=list(stages),timeout=done() and len(seen)<limit)
             if arm in ENHANCED:
-                used=set();picks=[]
+                used=set();picks=[];joint_results=[]
                 metric="reference_J" if arm=="Reference-rank" else "J"
                 safe=[k for k in seen if seen[k]["safe"]]
                 priority={k:seen[k][metric] for k in safe}
@@ -204,8 +211,9 @@ def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20,mapp
                         z=x.retime(j,p,H,entry,L,tr)
                         assert np.array_equal(z[:,0]>=8,p[:,0]>=8)
                         refinements[frozen]=z
-                    submit(refinements[frozen],"joint",key)
+                    joint_results.append(submit(refinements[frozen],"joint",key))
                 stats["seeds_for_joint"]=picks
+                stats["joint_results"]=joint_results
         elapsed=time.perf_counter()-start
         assert len(seen)<=seed_limit+4 and (timed_search or elapsed<600),("unexpected budget exhaustion",arm,elapsed)
         rec["methods"][arm]=dict(stats,winner=best(),certs=len(seen),events=stages,timeout=elapsed>=600.)

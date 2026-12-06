@@ -1,4 +1,4 @@
-"""Unified X1 solver with diversity-aware four-class selection. Use --frozen for 69562ac."""
+"""Unified X1 solver with adaptive mapping search and thermal recovery. Use --frozen for 69562ac."""
 import argparse
 import gzip
 import json
@@ -29,26 +29,41 @@ def registered_cases():
             cases[name] = read_json(record)["case"]
     for name, ms in deadlines["adjacent_ms"].items():
         cases[name] = dict(cases["tight"], id=name, deadline_ms=ms)
+    multi = read_json(PROJECT / "multiscene/design.json")
+    for family, template in multi["profiles"].items():
+        for length in multi["lengths"]:
+            cid = f"{family}_{length}"
+            counts = [template["cycle"][i % len(template["cycle"])] for i in range(length)]
+            fields = {k:v for k,v in template.items() if k!="cycle"}
+            cases[cid] = dict(fields,id=cid,counts=counts,entry_clock="history_pair",scene_s=multi["seconds"])
     return cases
 
 
-def records(cases, methods=("Proposed",), *, frozen=False):
+def records(cases, methods=("Proposed",), *, frozen=False, map_rule="Adaptive"):
     """Batch worker for one profile and temperature limit, including history certification."""
     from contextlib import nullcontext
     from unittest.mock import patch
     sys.path.insert(0,str(PROJECT/"formal_energy"))
     from formal import x
     from limits import evaluator
+    if any(c.get("ambient_C",35)!=35 for c in cases):
+        raise ValueError("Use comprehensive/solve.py for non-reference ambient conditions")
     limits={c.get("limit_C",80) for c in cases}
     if len(limits)!=1:
         raise ValueError("Run each temperature limit in its own batch")
     limit=limits.pop()
     ctx=nullcontext() if limit==80 else patch.object(x.cm,"evaluate",evaluator(x.cm.evaluate,x.px,limit))
     with ctx:
-        yield from _records(cases,methods,frozen)
+        yield from _records(cases,methods,frozen,map_rule)
 
 
-def _records(cases,methods,frozen):
+def _records(cases,methods,frozen,map_rule):
+    sys.path.insert(0,str(PROJECT))
+    from synthesis.routing import RULES
+    if map_rule is None: map_rule="Parent"
+    if map_rule not in RULES: raise ValueError(map_rule)
+    recover_hot=not frozen and map_rule not in ("NoRecovery","ParentNoRecovery")
+    search_rule=None if frozen else map_rule
     """Internal batch interface. All cases must share one dimension and electrical profile."""
     sys.path.insert(0, str(PROJECT / "four_task_tight"))
     import four
@@ -73,14 +88,14 @@ def _records(cases,methods,frozen):
         sys.path.insert(0,str(PROJECT))
         from mapping_diversity import policy
         results = four.solve_records(profile, cases, deadline_bounds=True, methods=methods,
-                                     mapping_policy=None if frozen else policy,recover_hot=not frozen)
+                                     mapping_policy=None if frozen else policy,recover_hot=recover_hot,search_rule=search_rule)
     else:
         menu = partial(formal.menu, deadline_bounds=True)
-        results = (formal.solve_case(c, methods, menu,recover_hot=not frozen) for c in cases)
+        results = (formal.solve_case(c, methods, menu,recover_hot=recover_hot,search_rule=search_rule) for c in cases)
     for result in results:
         winners = {m["winner"] for m in result["methods"].values()}
         result["plans"] = {k: p for k, p in result["plans"].items() if k in winners}
-        if result["history"]["safe"] and result["methods"]["Proposed"]["winner"] is None:
+        if "Proposed" in result["methods"] and result["history"]["safe"] and result["methods"]["Proposed"]["winner"] is None:
             result["deadline_diagnosis"] = explain(result["jobs"], x.px.dur)
         yield result
 
@@ -103,9 +118,11 @@ def delivery(result):
                 diagnosis=diagnosis, search=result["methods"].get("Proposed"))
 
 
-def solve(case, *, frozen=False):
+def solve(case, *, frozen=False, map_rule="Adaptive"):
     """Return the schedule and its full-flow certificate, or a classified failure."""
     command=[sys.executable, "-X", "utf8", __file__, "--worker"]
+    if map_rule:
+        command.extend(["--map-rule",map_rule])
     if frozen:
         command.append("--frozen")
     proc = subprocess.run(command,
@@ -113,6 +130,33 @@ def solve(case, *, frozen=False):
     if proc.returncode:
         raise RuntimeError(proc.stderr)
     return json.loads(proc.stdout)
+
+
+def solve_one(case, *, frozen=False, map_rule="Adaptive"):
+    """Worker-local entry for a single electrical profile and ambient condition."""
+    sys.path.insert(0,str(PROJECT))
+    ambient = case.get("ambient_C",35)
+    if ambient != 35:
+        if frozen or map_rule not in ("Adaptive","Parent") or len(case["counts"])!=2 or len(case["counts"][0])!=2 or not case["plant"].endswith("-E0"):
+            raise ValueError("Ambient sweeps support two-scene two-class E0 cases with the inherited candidate generator")
+        sys.path.insert(0,str(PROJECT/"comprehensive"))
+        from comprehensive.experiment import run
+        record=run(case,"Proposed",ambient=ambient,limit=case.get("limit_C",80),recover_hot=True,return_record=True)
+        if "capacity" in record:
+            return dict(case=case,status="proven_infeasible",diagnosis=record["capacity"],winner=None,plan=None,certificate=None)
+        return delivery(record)
+    try:
+        return delivery(next(records([case], frozen=frozen, map_rule=map_rule)))
+    except RuntimeError as error:
+        if "infeasible" not in str(error).lower():
+            raise
+        sys.path.insert(0,str(PROJECT/"comprehensive"))
+        from capacity import witness
+        from platform_x1 import px
+        proof=witness(case,px.dur)
+        if proof is None:
+            raise
+        return dict(case=case,status="proven_infeasible",diagnosis=proof,winner=None,plan=None,certificate=None)
 
 
 def main():
@@ -123,6 +167,7 @@ def main():
     group.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--frozen",action="store_true",help="Use the pre-diversity four-class policy")
+    parser.add_argument("--map-rule",default="Adaptive")
     args = parser.parse_args()
     if args.worker:
         case = json.load(sys.stdin)
@@ -133,9 +178,9 @@ def main():
         if case is None:
             parser.error("Unknown case ID")
     # The CLI already runs in a fresh process. The importable API starts its own.
-    record = next(records([case], frozen=args.frozen))
+    result = solve_one(case,frozen=args.frozen,map_rule=args.map_rule)
     from platform_x1 import cm
-    encoded = json.dumps(delivery(record), default=cm.serial, allow_nan=False)
+    encoded = json.dumps(result, default=cm.serial, allow_nan=False)
     if args.out:
         args.out.write_text(encoded, encoding="utf8")
     else:

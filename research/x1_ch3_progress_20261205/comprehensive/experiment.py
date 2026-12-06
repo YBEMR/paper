@@ -45,7 +45,7 @@ def ordered(menus, plant, ini, seconds, reference=False, beam=None):
     return [(score, *idx) for score, idx, _ in states]
 
 
-def run(case, arm, *, ambient=35., limit=80., seed=17, repetition=1, include_plan=False, recover_hot=False):
+def run(case, arm, *, ambient=35., limit=80., seed=17, repetition=1, include_plan=False, recover_hot=False, return_record=False):
     cfg = dict(case)
     if recover_hot:
         cfg["limit_C"] = limit
@@ -151,6 +151,8 @@ def run(case, arm, *, ambient=35., limit=80., seed=17, repetition=1, include_pla
             _,entry,initial,history,jobs,_ = original_setup(cfg)
             rec = dict(jobs=jobs,jobs_hash=x.schedule_hash(jobs),history=history,entry=entry,
                        initial_rise_K=initial,methods={},certificates={},plans={},capacity=proof)
+    if return_record:
+        return rec
     elapsed = CLOCK()-clock
     stages["other"] = elapsed - sum(stages.values())
     assert stages["other"] >= 0 and elapsed < CFG["wall_s"]

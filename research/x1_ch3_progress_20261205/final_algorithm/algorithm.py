@@ -1,4 +1,4 @@
-"""Unified X1 solver with adaptive mapping search and thermal recovery. Use --frozen for 69562ac."""
+"""Formal Chapter 3 MixedPrefix solver. Use --map-rule Adaptive for the archived full algorithm."""
 import argparse
 import gzip
 import json
@@ -9,6 +9,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent
+OFFICIAL_RULE = "MixedPrefix"
 
 
 def read_json(path):
@@ -39,7 +40,7 @@ def registered_cases():
     return cases
 
 
-def records(cases, methods=("Proposed",), *, frozen=False, map_rule="Adaptive"):
+def records(cases, methods=("Proposed",), *, frozen=False, map_rule=OFFICIAL_RULE):
     """Batch worker for one profile and temperature limit, including history certification."""
     from contextlib import nullcontext
     from unittest.mock import patch
@@ -120,7 +121,7 @@ def delivery(result):
                 diagnosis=diagnosis, search=result["methods"].get("Proposed"))
 
 
-def solve(case, *, frozen=False, map_rule="Adaptive"):
+def solve(case, *, frozen=False, map_rule=OFFICIAL_RULE):
     """Return the schedule and its full-flow certificate, or a classified failure."""
     command=[sys.executable, "-X", "utf8", __file__, "--worker"]
     if map_rule:
@@ -134,7 +135,7 @@ def solve(case, *, frozen=False, map_rule="Adaptive"):
     return json.loads(proc.stdout)
 
 
-def solve_one(case, *, frozen=False, map_rule="Adaptive"):
+def solve_one(case, *, frozen=False, map_rule=OFFICIAL_RULE):
     """Worker-local entry for a single electrical profile and ambient condition."""
     sys.path.insert(0,str(PROJECT))
     ambient = case.get("ambient_C",35)
@@ -162,7 +163,7 @@ def solve_one(case, *, frozen=False, map_rule="Adaptive"):
         return dict(case=case,status="proven_infeasible",diagnosis=proof,winner=None,plan=None,certificate=None)
 
 
-def main(default_rule="Adaptive"):
+def main(default_rule=OFFICIAL_RULE):
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", help="Registered case ID")
@@ -179,7 +180,14 @@ def main(default_rule="Adaptive"):
     else:
         case = registered_cases().get(args.case)
         if case is None:
-            parser.error("Unknown case ID")
+            sys.path.insert(0, str(PROJECT / "compact"))
+            from study import condition
+            from controls import ROWS, config
+            control = next((r for r in ROWS if r["run"] == args.case), None)
+            try:
+                case = config(control) if control else condition(args.case)
+            except (KeyError, ValueError):
+                parser.error("Unknown case ID or temperature limit")
     # The CLI already runs in a fresh process. The importable API starts its own.
     result = solve_one(case,frozen=args.frozen,map_rule=args.map_rule)
     from platform_x1 import cm

@@ -26,7 +26,7 @@ def workload(counts,seconds,deadline,tail):
     return j,H-350+tail
 
 @lru_cache(None)
-def menu(count,deadline,tail,analytic,electrical,deadline_bounds=False):
+def menu(count,deadline,tail,analytic,electrical,deadline_bounds=False,capacities=None,minimal=False):
     # Cache key includes the running worker's electrical profile.
     j,H=workload([count],1,deadline,tail)
     ix=x.release_index(j)
@@ -37,14 +37,16 @@ def menu(count,deadline,tail,analytic,electrical,deadline_bounds=False):
         legal=[]
         box=x.deadline_box(j,g,d,px.dur) if deadline_bounds else None
         if deadline_bounds and box is None:continue
-        for k,l in sorted(x.quotas(count,g,d,analytic,None if box is None else box[:2])):
+        bounds=None if box is None else box[:2]
+        quotas=x.quotas(count,g,d,analytic,bounds,capacities,endpoints=minimal) if capacities is not None else x.quotas(count,g,d,analytic,bounds)
+        for k,l in sorted(quotas):
             for ph,ps in [(0,0),(a//2,b//2),(0,b//2),(a//2,0)]:
                 q=(g,d,k,l,ph,ps,a,b)
                 modes=x.assignment(j,ix,q)
                 if box is not None and np.any(px.dur[j[:,1],modes]>box[2]):continue
                 p,ok=x.cm.replay(j,modes,H,entry)
                 if ok:legal.append((round(x.ref_fast(j,p,H,entry),10),q))
-        out.extend(q for _,q in sorted(legal)[:x.REG["menu_per_pair"]])
+        out.extend(q for _,q in sorted(legal)[:1 if minimal else x.REG["menu_per_pair"]])
     return tuple(sorted(out))
 
 def setup(case):
@@ -188,7 +190,7 @@ def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20,mapp
                 if not direct:
                     pool,raw=active_policy.screen(paths,ms,modes,j,H,entry,x.cm.replay,start+600.)
                     selected=active_policy.choose(pool,"cap",limit)
-                    stats.update(screened=len(pool),screen_attempts=raw,policy="Cap2+Potential")
+                    stats.update(screened=len(pool),screen_attempts=raw,policy="Unique+Potential" if search_rule in ("Mixed","MixedPrefix") else "Cap2+Potential")
                 paths=[(v["score"],*v["path"]) for v in selected]
                 ready={tuple(v["path"]):v["plan"] for v in selected}
             if search_rule and not diversify:

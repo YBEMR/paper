@@ -15,6 +15,9 @@ def repeated_mix(counts):
 
 
 def select(rule, fallback, menus, modes, counts, nominations=4):
+    from compact.search import RULES as compact_rules, candidates
+    if rule in compact_rules:
+        return candidates(rule,fallback,counts)
     if rule not in RULES:
         raise ValueError(rule)
     if rule.startswith("Map"):

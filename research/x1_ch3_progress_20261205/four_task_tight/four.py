@@ -47,23 +47,23 @@ def assignment(j,ix,recipe):
     return np.where(((ix+1)*q+phase)//n>(ix*q+phase)//n,d,g)
 
 @lru_cache(None)
-def integer_pool(count,g,d,bounds=None):
+def integer_pool(count,g,d,bounds=None,capacities=None):
     recipes=set()
     lower,upper=(None,None) if bounds is None else tuple(np.asarray(v) for v in bounds)
-    for cap in x.CAP:
+    for cap in (x.CAP if capacities is None else capacities):
         for q in frontier(np.asarray(count),g,d,cap,px.dur,px.inc,lower,upper):
             if q[0]>=0:recipes.add(tuple(q))
     return sorted(recipes)
 
 @lru_cache(None)
-def menu(count,dl,tail,electrical,deadline_bounds=False):
+def menu(count,dl,tail,electrical,deadline_bounds=False,capacities=None,minimal=False):
     j,H=workload([count],1,dl,tail);ix=indices(j);entry=np.array([0,8])
     n=np.asarray(count);out=[]
     for g,d in itertools.product(range(8),range(8,12)):
         legal={}
         box=x.deadline_box(j,g,d,px.dur) if deadline_bounds else None
         if deadline_bounds and box is None:continue
-        for q in integer_pool(count,g,d,None if box is None else box[:2]):
+        for q in integer_pool(count,g,d,None if box is None else box[:2],capacities):
             for m in [(0,0,0,0),(1,1,1,1),(0,1,0,1),(1,0,1,0)]:
                 recipe=(g,d,*q,*(n*np.asarray(m)//2),*count)
                 mode=assignment(j,ix,recipe)
@@ -72,7 +72,7 @@ def menu(count,dl,tail,electrical,deadline_bounds=False):
                 if ok:
                     key=mode.tobytes();item=(round(x.ref_fast(j,p,H,entry),10),recipe)
                     if key not in legal or item<legal[key]:legal[key]=item
-        out.extend(q for _,q in sorted(legal.values())[:x.REG["menu_per_pair"]])
+        out.extend(q for _,q in sorted(legal.values())[:1 if minimal else x.REG["menu_per_pair"]])
     return tuple(sorted(out))
 
 def average(q):
@@ -108,7 +108,7 @@ def run_cases(profile,cases,*,deadline_bounds=False,output=None,methods=None):
         (out/(cid+".json.gz")).write_bytes(gzip.compress(raw,mtime=0))
         print(cid,[(k,round(r["certificates"][v["winner"]]["J"],3) if v["winner"] else None) for k,v in r["methods"].items() if k!="Proposed-no-joint"],flush=True)
 
-def solve_records(profile,cases,*,deadline_bounds=False,methods=None,mapping_policy=None,recover_hot=False,search_rule=None):
+def solve_records(profile,cases,*,deadline_bounds=False,methods=None,mapping_policy=None,recover_hot=False,search_rule=None,menu_options=None):
     """Yield records for one four-task profile in a fresh interpreter."""
     assert cases and all(c["profile"]==profile for c in cases)
     entries={}
@@ -128,7 +128,7 @@ def solve_records(profile,cases,*,deadline_bounds=False,methods=None,mapping_pol
         return plant,cl,ini,h,j,H
     # Supply dimension-dependent callbacks to the archived solver in this process.
     formal.setup=setup;formal.relax=lower
-    formal.menu=lambda n,dl,t,analytic,el:menu(n,dl,t,el,deadline_bounds)
+    formal.menu=lambda n,dl,t,analytic,el:menu(n,dl,t,el,deadline_bounds,**(menu_options or {}))
     x.assignment=assignment;x.release_index=indices;evaluate.average=average
     dispatch=x.dispatch
     def dispatch4(j,H,entry,scores,rho):

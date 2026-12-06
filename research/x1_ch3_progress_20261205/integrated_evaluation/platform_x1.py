@@ -77,14 +77,14 @@ def deadline_box(j, g, d, durations):
     return tuple(lower), tuple(upper), available
 
 
-def quotas(count,g,d,analytic,bounds=None):
+def quotas(count,g,d,analytic,bounds=None,capacities=None,endpoints=False):
     a,b=count
     low,high=bounds if bounds is not None else ((0,0),(a,b))
     x=np.arange(low[0],high[0]+1,dtype=int)[:,None]
     G0=(a-x)*px.dur[0,g]+b*px.dur[1,g]
     D0=x*px.dur[0,d]
     answer=set()
-    for cap in CAP:
+    for cap in (CAP if capacities is None else capacities):
         if analytic:
             lo=np.maximum(low[1],(G0-cap+px.dur[1,g]-1)//px.dur[1,g])
             hi=np.minimum(high[1],(cap-D0)//px.dur[1,d])
@@ -103,7 +103,10 @@ def quotas(count,g,d,analytic,bounds=None):
         X,Y=xy.T
         L=np.maximum((a-X)*px.dur[0,g]+(b-Y)*px.dur[1,g],X*px.dur[0,d]+Y*px.dur[1,d])
         E=(a-X)*px.inc[0,g]+(b-Y)*px.inc[1,g]+X*px.inc[0,d]+Y*px.inc[1,d]
-        for ix in [*np.lexsort((Y,X,L,E))[:3],*np.lexsort((Y,X,E,L))[:2]]:
+        energy_order=np.lexsort((Y,X,L,E))
+        load_order=np.lexsort((Y,X,E,L))
+        selected=(energy_order[0],load_order[0]) if endpoints else (*energy_order[:3],*load_order[:2])
+        for ix in selected:
             answer.add((int(X[ix]),int(Y[ix])))
     return answer
 

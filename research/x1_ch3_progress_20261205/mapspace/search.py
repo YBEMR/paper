@@ -32,13 +32,14 @@ def products(groups, weights):
 def matrix(plant,p,b,seconds):
     A=np.zeros((10,10))
     A[:8,:8]=(-plant.K+np.diag(plant.beta*b))/plant.C[:,None]
-    A[:8,8]=p/plant.C
+    A[:8,8]=(p+plant.ambient)/plant.C
     A[9,:8]=plant.beta*b
     A[9,8]=sum(p)+.3
     return expm(A*seconds)
 
 
 class MapSearch:
+    first_window=False
     potential=staticmethod(policy.potential)
 
     def __init__(self,rule,*,linked=None,spread=None):
@@ -47,6 +48,9 @@ class MapSearch:
         self.rule=rule
         self.linked=(rule=="MapShared") if linked is None else linked
         self.spread=(rule in ("MapShared","MapSpread")) if spread is None else spread
+
+    def pool_capacity(self,seed_limit):
+        return 128
 
     def map_candidates(self, menus,modes,j,H,entry,plant,ini,case,limit,deadline):
         import evaluate
@@ -82,7 +86,7 @@ class MapSearch:
         pool=[];seen=set();attempts=0;enumerated=0;clock=perf_counter()
         thermal=plant.beta*np.repeat(ini[1:3],[8,4])
         for path in paths:
-            if perf_counter()>=deadline or attempts>=1536 or len(pool)>=128:break
+            if perf_counter()>=deadline or attempts>=1536 or len(pool)>=self.pool_capacity(limit):break
             enumerated+=1
             if path in seen:continue
             seen.add(path)
@@ -92,6 +96,9 @@ class MapSearch:
             attempts+=1
             plan,ok=x.cm.replay(j,mode,H,entry)
             if not ok:continue
+            if self.first_window:
+                pool.append(dict(path=indices,plan=plan,score=0.))
+                continue
             z=start
             for q in recipes:z=matrices[q]@z
             score=float(z[9])

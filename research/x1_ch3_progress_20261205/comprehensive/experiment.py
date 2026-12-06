@@ -45,12 +45,16 @@ def ordered(menus, plant, ini, seconds, reference=False, beam=None):
     return [(score, *idx) for score, idx, _ in states]
 
 
-def run(case, arm, *, ambient=35., limit=80., seed=17, repetition=1, include_plan=False, recover_hot=False, return_record=False):
+def run(case, arm, *, ambient=35., limit=80., seed=17, repetition=1, include_plan=False, recover_hot=False, return_record=False, search_rule=None):
     cfg = dict(case)
     if recover_hot:
         cfg["limit_C"] = limit
     formal.menu.cache_clear()
-    deadline_menu = partial(formal.menu, deadline_bounds=True)
+    local={}
+    if search_rule:
+        from compact.search import local_options
+        local=local_options(search_rule,x.CAP)
+    deadline_menu = partial(formal.menu, deadline_bounds=True, **local)
     stages = defaultdict(float)
     improvements = []
     clock = CLOCK()
@@ -140,6 +144,8 @@ def run(case, arm, *, ambient=35., limit=80., seed=17, repetition=1, include_pla
         bind(x.cm, "evaluate", dispatch_eval)
         try:
             options = {"recover_hot": True} if recover_hot else {}
+            if search_rule:
+                options["search_rule"]=search_rule
             rec = formal.solve_case(cfg, (method,), measure("menu", deadline_menu), **options)
         except RuntimeError as error:
             if "infeasible" not in str(error).lower():

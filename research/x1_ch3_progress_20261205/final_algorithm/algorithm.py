@@ -61,7 +61,8 @@ def _records(cases,methods,frozen,map_rule):
     sys.path.insert(0,str(PROJECT))
     from synthesis.routing import RULES
     if map_rule is None: map_rule="Parent"
-    if map_rule not in RULES: raise ValueError(map_rule)
+    from compact.search import RULES as compact_rules, local_options
+    if map_rule not in RULES+compact_rules: raise ValueError(map_rule)
     recover_hot=not frozen and map_rule not in ("NoRecovery","ParentNoRecovery")
     search_rule=None if frozen else map_rule
     """Internal batch interface. All cases must share one dimension and electrical profile."""
@@ -84,13 +85,14 @@ def _records(cases,methods,frozen,map_rule):
     if len(profiles) != 1:
         raise ValueError("Run each dimension and electrical profile in a separate worker")
     dim, profile = profiles.pop()
+    options=local_options(search_rule,x.CAP)
     if dim == 4:
         sys.path.insert(0,str(PROJECT))
         from mapping_diversity import policy
         results = four.solve_records(profile, cases, deadline_bounds=True, methods=methods,
-                                     mapping_policy=None if frozen else policy,recover_hot=recover_hot,search_rule=search_rule)
+                                     mapping_policy=None if frozen else policy,recover_hot=recover_hot,search_rule=search_rule,menu_options=options)
     else:
-        menu = partial(formal.menu, deadline_bounds=True)
+        menu = partial(formal.menu, deadline_bounds=True, **options)
         results = (formal.solve_case(c, methods, menu,recover_hot=recover_hot,search_rule=search_rule) for c in cases)
     for result in results:
         winners = {m["winner"] for m in result["methods"].values()}
@@ -137,11 +139,12 @@ def solve_one(case, *, frozen=False, map_rule="Adaptive"):
     sys.path.insert(0,str(PROJECT))
     ambient = case.get("ambient_C",35)
     if ambient != 35:
-        if frozen or map_rule not in ("Adaptive","Parent") or len(case["counts"])!=2 or len(case["counts"][0])!=2 or not case["plant"].endswith("-E0"):
-            raise ValueError("Ambient sweeps support two-scene two-class E0 cases with the inherited candidate generator")
+        from compact.search import RULES as compact_rules
+        if frozen or map_rule not in ("Adaptive","Parent",*compact_rules) or len(case["counts"])!=2 or len(case["counts"][0])!=2 or not case["plant"].endswith("-E0"):
+            raise ValueError("Ambient sweeps support two-scene two-class E0 cases on the registered E0 platform")
         sys.path.insert(0,str(PROJECT/"comprehensive"))
         from comprehensive.experiment import run
-        record=run(case,"Proposed",ambient=ambient,limit=case.get("limit_C",80),recover_hot=True,return_record=True)
+        record=run(case,"Proposed",ambient=ambient,limit=case.get("limit_C",80),recover_hot=True,return_record=True,search_rule=map_rule if map_rule in compact_rules else None)
         if "capacity" in record:
             return dict(case=case,status="proven_infeasible",diagnosis=record["capacity"],winner=None,plan=None,certificate=None)
         return delivery(record)
@@ -159,7 +162,7 @@ def solve_one(case, *, frozen=False, map_rule="Adaptive"):
         return dict(case=case,status="proven_infeasible",diagnosis=proof,winner=None,plan=None,certificate=None)
 
 
-def main():
+def main(default_rule="Adaptive"):
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--case", help="Registered case ID")
@@ -167,7 +170,7 @@ def main():
     group.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--frozen",action="store_true",help="Use the pre-diversity four-class policy")
-    parser.add_argument("--map-rule",default="Adaptive")
+    parser.add_argument("--map-rule",default=default_rule)
     args = parser.parse_args()
     if args.worker:
         case = json.load(sys.stdin)

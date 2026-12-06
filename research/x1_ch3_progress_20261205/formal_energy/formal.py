@@ -26,7 +26,7 @@ def workload(counts,seconds,deadline,tail):
     return j,H-350+tail
 
 @lru_cache(None)
-def menu(count,deadline,tail,analytic,electrical):
+def menu(count,deadline,tail,analytic,electrical,deadline_bounds=False):
     # Cache key includes the running worker's electrical profile.
     j,H=workload([count],1,deadline,tail)
     ix=x.release_index(j)
@@ -35,10 +35,14 @@ def menu(count,deadline,tail,analytic,electrical):
     out=[]
     for g,d in itertools.product(range(8),range(8,12)):
         legal=[]
-        for k,l in sorted(x.quotas(count,g,d,analytic)):
+        box=x.deadline_box(j,g,d,px.dur) if deadline_bounds else None
+        if deadline_bounds and box is None:continue
+        for k,l in sorted(x.quotas(count,g,d,analytic,None if box is None else box[:2])):
             for ph,ps in [(0,0),(a//2,b//2),(0,b//2),(a//2,0)]:
                 q=(g,d,k,l,ph,ps,a,b)
-                p,ok=x.cm.replay(j,x.assignment(j,ix,q),H,entry)
+                modes=x.assignment(j,ix,q)
+                if box is not None and np.any(px.dur[j[:,1],modes]>box[2]):continue
+                p,ok=x.cm.replay(j,modes,H,entry)
                 if ok:legal.append((round(x.ref_fast(j,p,H,entry),10),q))
         out.extend(q for _,q in sorted(legal)[:x.REG["menu_per_pair"]])
     return tuple(sorted(out))
@@ -59,7 +63,7 @@ def store_case(name,data):
     temp.write_bytes(gzip.compress(raw,compresslevel=6,mtime=0))
     temp.replace(path)
 
-def solve_case(case,methods=("Proposed",)):
+def solve_case(case,methods=("Proposed",),menu_builder=None):
     """Return the complete audit trail. Each electrical profile must run in a fresh worker."""
     plant,entry,ini,h,j,H=setup(case)
     rec=dict(case=case,entry=entry,initial_rise_K=ini,history=h,physics=plant.info,jobs=j,
@@ -93,7 +97,8 @@ def solve_case(case,methods=("Proposed",)):
     def menus(analytic):
         if analytic not in prepared:
             t=time.perf_counter()
-            ms=[menu(n,case["deadline_ms"]*10,case["tail_ms"]*10,analytic,case["plant"].split("-")[-1]) for n in counts]
+            builder=menu if menu_builder is None else menu_builder
+            ms=[builder(n,case["deadline_ms"]*10,case["tail_ms"]*10,analytic,case["plant"].split("-")[-1]) for n in counts]
             modes=[{q:x.assignment(js,ix,q) for q in choices} for choices,js,ix in zip(ms,sections,coords)]
             prepared[analytic]=(ms,modes,time.perf_counter()-t)
             if len(prepared)==2:assert prepared[True][0]==prepared[False][0]

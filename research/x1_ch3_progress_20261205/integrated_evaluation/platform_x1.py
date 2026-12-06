@@ -63,24 +63,40 @@ def plant_entry(case):
 def schedule_hash(p):
     return hashlib.sha256(p.astype("<i8").tobytes()).hexdigest()
 
-def quotas(count,g,d,analytic):
+def deadline_box(j, g, d, durations):
+    """Necessary DLA-count bounds for a one-second quota template, on the X1 tick grid."""
+    kinds = j[:, 1]
+    available = j[:, 2] - j[:, 4] - 2  # absolute deadline minus CPU-ready time and immediate post
+    gpu_ok = durations[kinds, g] <= available
+    dla_ok = durations[kinds, d] <= available
+    if not np.all(gpu_ok | dla_ok):
+        return None
+    classes = len(durations)
+    lower = np.bincount(kinds[~gpu_ok], minlength=classes)
+    upper = np.bincount(kinds[dla_ok], minlength=classes)
+    return tuple(lower), tuple(upper), available
+
+
+def quotas(count,g,d,analytic,bounds=None):
     a,b=count
-    x=np.arange(a+1,dtype=int)[:,None]
+    low,high=bounds if bounds is not None else ((0,0),(a,b))
+    x=np.arange(low[0],high[0]+1,dtype=int)[:,None]
     G0=(a-x)*px.dur[0,g]+b*px.dur[1,g]
     D0=x*px.dur[0,d]
     answer=set()
     for cap in CAP:
         if analytic:
-            lo=np.maximum(0,(G0-cap+px.dur[1,g]-1)//px.dur[1,g])
-            hi=np.minimum(b,(cap-D0)//px.dur[1,d])
+            lo=np.maximum(low[1],(G0-cap+px.dur[1,g]-1)//px.dur[1,g])
+            hi=np.minimum(high[1],(cap-D0)//px.dur[1,d])
             mid=np.clip((G0-D0)//(px.dur[1,g]+px.dur[1,d]),lo,hi)
             y=np.concatenate([lo,lo+1,lo+2,hi,hi-1,hi-2,mid-1,mid,mid+1,mid+2],axis=1)
         else:
-            y=np.broadcast_to(np.arange(b+1),(a+1,b+1))
+            values=np.arange(low[1],high[1]+1,dtype=int)
+            y=np.broadcast_to(values,(len(x),len(values)))
         G=G0-y*px.dur[1,g]
         D=D0+y*px.dur[1,d]
         load=np.maximum(G,D)
-        ok=(load<=cap)&(y>=0)&(y<=b)
+        ok=(load<=cap)&(y>=low[1])&(y<=high[1])
         X,Y=np.broadcast_to(x,y.shape)[ok],y[ok]
         if not len(X):continue
         xy=np.unique(np.stack((X,Y),axis=1),axis=0)

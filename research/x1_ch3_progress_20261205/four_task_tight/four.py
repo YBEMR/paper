@@ -8,19 +8,24 @@ from platform_four import HERE,CFG,x,px,np,formal,activate,workload,indices
 from numba import njit
 import evaluate
 
+def frontier(n,g,d,cap,dur,inc,lower=None,upper=None):
+    lower=np.zeros_like(n) if lower is None else lower
+    upper=n if upper is None else upper
+    return bounded_frontier(n,g,d,cap,dur,inc,lower,upper)
+
 @njit
-def frontier(n,g,d,cap,dur,inc):
+def bounded_frontier(n,g,d,cap,dur,inc,lower,upper):
     # Enumerate three integer coordinates. For the fourth, energy is affine and
     # maximum device occupancy is convex piecewise-linear with a single kink.
     bestE=np.inf;bestEL=np.inf;bestL=np.inf;bestLE=np.inf
     answer=np.full((2,4),-1)
-    for a in range(n[0]+1):
-        for b in range(n[1]+1):
-            for c in range(n[2]+1):
+    for a in range(lower[0],upper[0]+1):
+        for b in range(lower[1],upper[1]+1):
+            for c in range(lower[2],upper[2]+1):
                 G=(n[0]-a)*dur[0,g]+(n[1]-b)*dur[1,g]+(n[2]-c)*dur[2,g]+n[3]*dur[3,g]
                 D=a*dur[0,d]+b*dur[1,d]+c*dur[2,d]
-                lo=max(0,(G-cap+dur[3,g]-1)//dur[3,g])
-                hi=min(n[3],(cap-D)//dur[3,d])
+                lo=max(lower[3],(G-cap+dur[3,g]-1)//dur[3,g])
+                hi=min(upper[3],(cap-D)//dur[3,d])
                 if lo>hi: continue
                 mid=(G-D)//(dur[3,g]+dur[3,d])
                 for e in (lo,hi,max(lo,min(hi,mid)),max(lo,min(hi,mid+1))):
@@ -42,23 +47,27 @@ def assignment(j,ix,recipe):
     return np.where(((ix+1)*q+phase)//n>(ix*q+phase)//n,d,g)
 
 @lru_cache(None)
-def integer_pool(count,g,d):
+def integer_pool(count,g,d,bounds=None):
     recipes=set()
+    lower,upper=(None,None) if bounds is None else tuple(np.asarray(v) for v in bounds)
     for cap in x.CAP:
-        for q in frontier(np.asarray(count),g,d,cap,px.dur,px.inc):
+        for q in frontier(np.asarray(count),g,d,cap,px.dur,px.inc,lower,upper):
             if q[0]>=0:recipes.add(tuple(q))
     return sorted(recipes)
 
 @lru_cache(None)
-def menu(count,dl,tail,electrical):
+def menu(count,dl,tail,electrical,deadline_bounds=False):
     j,H=workload([count],1,dl,tail);ix=indices(j);entry=np.array([0,8])
     n=np.asarray(count);out=[]
     for g,d in itertools.product(range(8),range(8,12)):
         legal={}
-        for q in integer_pool(count,g,d):
+        box=x.deadline_box(j,g,d,px.dur) if deadline_bounds else None
+        if deadline_bounds and box is None:continue
+        for q in integer_pool(count,g,d,None if box is None else box[:2]):
             for m in [(0,0,0,0),(1,1,1,1),(0,1,0,1),(1,0,1,0)]:
                 recipe=(g,d,*q,*(n*np.asarray(m)//2),*count)
                 mode=assignment(j,ix,recipe)
+                if box is not None and np.any(px.dur[j[:,1],mode]>box[2]):continue
                 p,ok=x.cm.replay(j,mode,H,entry)
                 if ok:
                     key=mode.tobytes();item=(round(x.ref_fast(j,p,H,entry),10),recipe)
@@ -85,9 +94,12 @@ def lower(case,plant,entry,ini,H):
     counts=np.asarray(case["counts"]).sum(axis=0)*case["scene_s"]
     return float(base+counts@(px.inc.min(axis=1)+.00056)-1e-7)
 
-def run(profile,ids):
+def run(profile,ids,*,deadline_bounds=False,output=None,methods=None):
     cases=[dict(c,**{k:CFG[k] for k in ("scene_s","tail_ms","plant","entry_clock")}) for c in CFG["cases"] if c["profile"]==profile and (not ids or c["id"] in ids)]
-    assert cases
+    run_cases(profile,cases,deadline_bounds=deadline_bounds,output=output,methods=methods)
+
+def run_cases(profile,cases,*,deadline_bounds=False,output=None,methods=None):
+    assert cases and all(c["profile"]==profile for c in cases)
     entries={}
     for c in cases:
         key=c["history_period"]
@@ -105,16 +117,17 @@ def run(profile,ids):
         return plant,cl,ini,h,j,H
     # Supply dimension-dependent callbacks to the archived solver in this process.
     formal.setup=setup;formal.relax=lower
-    formal.menu=lambda n,dl,t,analytic,el:menu(n,dl,t,el)
+    formal.menu=lambda n,dl,t,analytic,el:menu(n,dl,t,el,deadline_bounds)
     x.assignment=assignment;x.release_index=indices;evaluate.average=average
     dispatch=x.dispatch
     def dispatch4(j,H,entry,scores,rho):
         if scores.shape[0]==2:scores=np.tile(scores[0],(4,1))
         return dispatch(j,H,entry,scores,rho)
     x.dispatch=dispatch4
-    out=HERE/"results";out.mkdir(exist_ok=True)
+    out=HERE/"results" if output is None else output
+    out.mkdir(parents=True,exist_ok=True)
     for c in cases:
-        r=formal.solve_case(c,CFG["methods"])
+        r=formal.solve_case(c,CFG["methods"] if methods is None else methods)
         assert r["history"]["safe"]
         winners={v["winner"] for v in r["methods"].values() if v["winner"]}
         r["plans"]={k:r["plans"][k] for k in sorted(winners)}

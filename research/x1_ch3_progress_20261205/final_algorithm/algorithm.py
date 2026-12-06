@@ -42,8 +42,8 @@ def records(cases, methods=("Proposed",)):
     profiles = set()
     for case in cases:
         counts = case["counts"]
-        if len(counts) != 2 or len(counts[0]) not in (2, 4) or len(counts[1]) != len(counts[0]):
-            raise ValueError("Expected two consecutive scenes, each with two or four class rates")
+        if len(counts) < 2 or len(counts[0]) not in (2, 4) or any(len(n) != len(counts[0]) for n in counts):
+            raise ValueError("Expected consecutive scenes with a common dimension of two or four classes")
         dim = len(counts[0])
         profile = case["profile"] if dim == 4 else case["plant"].split("-")[-1]
         if dim == 4 and (case["plant"] != four.CFG["plant"] or case["entry_clock"] != four.CFG["entry_clock"]

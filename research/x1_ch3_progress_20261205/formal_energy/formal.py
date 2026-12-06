@@ -63,7 +63,7 @@ def store_case(name,data):
     temp.write_bytes(gzip.compress(raw,compresslevel=6,mtime=0))
     temp.replace(path)
 
-def solve_case(case,methods=("Proposed",),menu_builder=None):
+def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20):
     """Return the complete audit trail. Each electrical profile must run in a fresh worker."""
     plant,entry,ini,h,j,H=setup(case)
     rec=dict(case=case,entry=entry,initial_rise_K=ini,history=h,physics=plant.info,jobs=j,
@@ -80,8 +80,10 @@ def solve_case(case,methods=("Proposed",),menu_builder=None):
             v,tr=x.cm.evaluate(case["plant"],L,ini)
             if v["safe"]:assert v["J"]>=rec["lower_J"]-1e-7
             m=(p[:,0]>=8).tobytes()
+            boundaries=np.arange(1,len(case["counts"]))*case["scene_s"]*10000
+            cross=[int(np.sum((j[:,0]<t)&(p[:,2]+2>t))) for t in boundaries]
             cert=dict(v,reference_J=L[2],switches=L[3],mapping=x.hashlib.sha256(m).hexdigest(),
-                      cross=int(np.sum((j[:,0]<case["scene_s"]*10000)&(p[:,2]+2>case["scene_s"]*10000))),
+                      cross=sum(cross),cross_per_boundary=cross,
                       slack_ms=float(min(j[:,2]-p[:,2]-2)/10))
             rec["certificates"][hsh]=cert
             rec["plans"][hsh]=p
@@ -89,7 +91,7 @@ def solve_case(case,methods=("Proposed",),menu_builder=None):
         return hsh
     counts=list(map(tuple,case["counts"]))
     width=case["scene_s"]*10000
-    sections=[j[j[:,0]<width],j[j[:,0]>=width]]
+    sections=np.split(j,np.searchsorted(j[:,0],width*np.arange(1,len(counts))))
     coords=[x.release_index(z) for z in sections]
     costs=px.inc+plant.beta*(px.bs-px.ib)*px.dur/10000*np.repeat(ini[1:3],[8,4])
     zscores=np.exp(np.mean(np.log(px.inc/np.exp(np.mean(np.log(px.inc),axis=1))[:,None]),axis=0))
@@ -100,6 +102,15 @@ def solve_case(case,methods=("Proposed",),menu_builder=None):
             builder=menu if menu_builder is None else menu_builder
             ms=[builder(n,case["deadline_ms"]*10,case["tail_ms"]*10,analytic,case["plant"].split("-")[-1]) for n in counts]
             modes=[{q:x.assignment(js,ix,q) for q in choices} for choices,js,ix in zip(ms,sections,coords)]
+            if len(ms)>2:
+                # Equal average-power inputs and identical request modes represent
+                # one path. Keep its first menu index for the frozen tie order.
+                for i,choices in enumerate(ms):
+                    distinct={}
+                    for q in choices:
+                        key=q[:2+len(counts[i])],modes[i][q].tobytes()
+                        distinct.setdefault(key,q)
+                    ms[i]=tuple(distinct.values())
             prepared[analytic]=(ms,modes,time.perf_counter()-t)
             if len(prepared)==2:assert prepared[True][0]==prepared[False][0]
         return prepared[analytic]
@@ -107,8 +118,11 @@ def solve_case(case,methods=("Proposed",),menu_builder=None):
         if arm=="Proposed-no-joint":continue
         start=time.perf_counter()
         seen={};stages=[];stats={"attempts":0,"timing_failures":0}
+        multiple=len(counts)>2
         def submit(p,stage,origin):
             key=certify(p)
+            if multiple and time.perf_counter()-start>=600.:
+                return key
             if key not in seen:
                 seen[key]=memo[key]
                 stages.append(dict(id=key,stage=stage,origin=origin))
@@ -117,7 +131,7 @@ def solve_case(case,methods=("Proposed",),menu_builder=None):
             safe=[k for k,a in seen.items() if a["safe"]]
             return min(safe,key=lambda k:(seen[k]["J"],k)) if safe else None
         def done():
-            return len(seen)>=24 or time.perf_counter()-start>=600.
+            return len(seen)>=seed_limit+4 or time.perf_counter()-start>=600.
         if arm in ORDINARY[:2]:
             score=np.tile(zscores,(2,1)) if arm==ORDINARY[0] else costs*np.repeat(np.diag(np.linalg.inv(plant.K))[1:3],[8,4])
             for rho in x.REG["rho_zhou" if arm==ORDINARY[0] else "rho_li"]:
@@ -132,16 +146,21 @@ def solve_case(case,methods=("Proposed",),menu_builder=None):
             ms,modes,_=menus(analytic)
             source={"CAuWS+joint":"CAuWS-based","Niknafs+joint":"Niknafs-based",
                     "Reference-rank":"Reference","Reference-objective":"Proposed"}.get(arm,arm)
-            if source not in ranks:ranks[source]=rank_pairs(ms,plant,ini,case["scene_s"],source)
+            if source not in ranks:
+                from multirank import rank_scenes
+                rank=rank_pairs if len(ms)==2 else rank_scenes
+                ranks[source]=rank(ms,plant,ini,case["scene_s"],source)
             ranked,meta=ranks[source]
-            stats.update(meta);limit=20 if arm in ENHANCED else 24
-            for _,a,b in ranked:
+            stats.update(meta);limit=seed_limit if arm in ENHANCED else 24
+            paths=ranked.iter_until(start+600.) if multiple else ranked
+            for _,*path in paths:
                 if done() or len(seen)>=limit:break
-                q=(ms[0][a],ms[1][b])
+                q=tuple(menu[i] for menu,i in zip(ms,path))
                 if q not in rawplans:
-                    p,ok=x.cm.replay(j,np.r_[modes[0][q[0]],modes[1][q[1]]],H,entry)
+                    p,ok=x.cm.replay(j,np.concatenate([stage[recipe] for stage,recipe in zip(modes,q)]),H,entry)
                     rawplans[q]=certify(p) if ok else None
                 key=rawplans[q];stats["attempts"]+=1
+                if multiple and time.perf_counter()-start>=600.:break
                 if key is None:stats["timing_failures"]+=1;continue
                 if key not in seen:
                     seen[key]=memo[key];stages.append(dict(id=key,stage="construct",origin=q))
@@ -171,8 +190,8 @@ def solve_case(case,methods=("Proposed",),menu_builder=None):
                     submit(refinements[frozen],"joint",key)
                 stats["seeds_for_joint"]=picks
         elapsed=time.perf_counter()-start
-        assert len(seen)<=24 and elapsed<600,("unexpected budget exhaustion",arm,elapsed)
-        rec["methods"][arm]=dict(stats,winner=best(),certs=len(seen),events=stages,timeout=False)
+        assert len(seen)<=seed_limit+4 and (multiple or elapsed<600),("unexpected budget exhaustion",arm,elapsed)
+        rec["methods"][arm]=dict(stats,winner=best(),certs=len(seen),events=stages,timeout=elapsed>=600.)
     if "Reference-objective" in methods and "Proposed" in methods:
         assert rec["methods"]["Reference-objective"]["seeds_for_joint"]==rec["methods"]["Proposed"]["seeds_for_joint"]
     return rec

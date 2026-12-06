@@ -19,7 +19,8 @@ def main():
     counts=c["counts"]
     if len(counts)<2 or len({len(row) for row in counts})!=1 or any(type(n)!=int or n<=0 for row in counts for n in row):
         parser.error("Expected consecutive scenes with equal class dimensions and positive integer rates")
-    if (ambient,limit)==(35,80):
+    if ambient==35:
+        c["limit_C"]=limit
         project=Path(os.environ.get("X1_MULTI_PROJECT",HERE.parent))
         sys.path.insert(0,str(project/"final_algorithm"))
         from algorithm import records,delivery
@@ -36,7 +37,7 @@ def main():
             result=dict(case=c,status="proven_infeasible",diagnosis=proof,plan=None)
     elif len(counts)==2 and len(counts[0])==2 and c["plant"].endswith("-E0"):
         from experiment import run
-        result=run(c,"Proposed",ambient=ambient,limit=limit,include_plan=True)
+        result=run(c,"Proposed",ambient=ambient,limit=limit,include_plan=True,recover_hot=True)
         if "status" not in result:
             result["status"]="safe" if result["winner"] else ("invalid_history" if not result["history"]["safe"] else "no_safe_schedule_found")
     else:

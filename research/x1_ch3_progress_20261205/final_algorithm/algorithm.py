@@ -1,4 +1,4 @@
-"""Unified bounded-quota Chapter 3 solver. Run one electrical profile per worker."""
+"""Unified X1 solver with diversity-aware four-class selection. Use --frozen for 69562ac."""
 import argparse
 import gzip
 import json
@@ -32,7 +32,23 @@ def registered_cases():
     return cases
 
 
-def records(cases, methods=("Proposed",)):
+def records(cases, methods=("Proposed",), *, frozen=False):
+    """Batch worker for one profile and temperature limit, including history certification."""
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    sys.path.insert(0,str(PROJECT/"formal_energy"))
+    from formal import x
+    from limits import evaluator
+    limits={c.get("limit_C",80) for c in cases}
+    if len(limits)!=1:
+        raise ValueError("Run each temperature limit in its own batch")
+    limit=limits.pop()
+    ctx=nullcontext() if limit==80 else patch.object(x.cm,"evaluate",evaluator(x.cm.evaluate,x.px,limit))
+    with ctx:
+        yield from _records(cases,methods,frozen)
+
+
+def _records(cases,methods,frozen):
     """Internal batch interface. All cases must share one dimension and electrical profile."""
     sys.path.insert(0, str(PROJECT / "four_task_tight"))
     import four
@@ -54,10 +70,13 @@ def records(cases, methods=("Proposed",)):
         raise ValueError("Run each dimension and electrical profile in a separate worker")
     dim, profile = profiles.pop()
     if dim == 4:
-        results = four.solve_records(profile, cases, deadline_bounds=True, methods=methods)
+        sys.path.insert(0,str(PROJECT))
+        from mapping_diversity import policy
+        results = four.solve_records(profile, cases, deadline_bounds=True, methods=methods,
+                                     mapping_policy=None if frozen else policy,recover_hot=not frozen)
     else:
         menu = partial(formal.menu, deadline_bounds=True)
-        results = (formal.solve_case(c, methods, menu) for c in cases)
+        results = (formal.solve_case(c, methods, menu,recover_hot=not frozen) for c in cases)
     for result in results:
         winners = {m["winner"] for m in result["methods"].values()}
         result["plans"] = {k: p for k, p in result["plans"].items() if k in winners}
@@ -84,9 +103,12 @@ def delivery(result):
                 diagnosis=diagnosis, search=result["methods"].get("Proposed"))
 
 
-def solve(case):
+def solve(case, *, frozen=False):
     """Return the schedule and its full-flow certificate, or a classified failure."""
-    proc = subprocess.run([sys.executable, "-X", "utf8", __file__, "--worker"],
+    command=[sys.executable, "-X", "utf8", __file__, "--worker"]
+    if frozen:
+        command.append("--frozen")
+    proc = subprocess.run(command,
                           input=json.dumps(case), capture_output=True, encoding="utf8")
     if proc.returncode:
         raise RuntimeError(proc.stderr)
@@ -100,6 +122,7 @@ def main():
     group.add_argument("--config", type=Path, help="JSON in the registered case format")
     group.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--frozen",action="store_true",help="Use the pre-diversity four-class policy")
     args = parser.parse_args()
     if args.worker:
         case = json.load(sys.stdin)
@@ -110,7 +133,7 @@ def main():
         if case is None:
             parser.error("Unknown case ID")
     # The CLI already runs in a fresh process. The importable API starts its own.
-    record = next(records([case]))
+    record = next(records([case], frozen=args.frozen))
     from platform_x1 import cm
     encoded = json.dumps(delivery(record), default=cm.serial, allow_nan=False)
     if args.out:

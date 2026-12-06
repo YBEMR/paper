@@ -45,8 +45,10 @@ def ordered(menus, plant, ini, seconds, reference=False, beam=None):
     return [(score, *idx) for score, idx, _ in states]
 
 
-def run(case, arm, *, ambient=35., limit=80., seed=17, repetition=1, include_plan=False):
+def run(case, arm, *, ambient=35., limit=80., seed=17, repetition=1, include_plan=False, recover_hot=False):
     cfg = dict(case)
+    if recover_hot:
+        cfg["limit_C"] = limit
     formal.menu.cache_clear()
     deadline_menu = partial(formal.menu, deadline_bounds=True)
     stages = defaultdict(float)
@@ -137,7 +139,8 @@ def run(case, arm, *, ambient=35., limit=80., seed=17, repetition=1, include_pla
             return measure("certificate", evaluate)(*args) if active else evaluate(*args)
         bind(x.cm, "evaluate", dispatch_eval)
         try:
-            rec = formal.solve_case(cfg, (method,), measure("menu", deadline_menu))
+            options = {"recover_hot": True} if recover_hot else {}
+            rec = formal.solve_case(cfg, (method,), measure("menu", deadline_menu), **options)
         except RuntimeError as error:
             if "infeasible" not in str(error).lower():
                 raise

@@ -63,9 +63,11 @@ def store_case(name,data):
     temp.write_bytes(gzip.compress(raw,compresslevel=6,mtime=0))
     temp.replace(path)
 
-def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20):
+def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20,mapping_policy=None,recover_hot=False):
     """Return the complete audit trail. Each electrical profile must run in a fresh worker."""
     plant,entry,ini,h,j,H=setup(case)
+    if h["entry_peak"]>case.get("limit_C",80)+1e-8:
+        h=dict(h,safe=False)
     rec=dict(case=case,entry=entry,initial_rise_K=ini,history=h,physics=plant.info,jobs=j,
              jobs_hash=x.schedule_hash(j),H_ticks=H,methods={},certificates={},plans={})
     if not h["safe"]:return rec
@@ -119,9 +121,11 @@ def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20):
         start=time.perf_counter()
         seen={};stages=[];stats={"attempts":0,"timing_failures":0}
         multiple=len(counts)>2
+        diversify=mapping_policy is not None and arm in ("Proposed","Reference-objective")
+        timed_search=multiple or diversify
         def submit(p,stage,origin):
             key=certify(p)
-            if multiple and time.perf_counter()-start>=600.:
+            if timed_search and time.perf_counter()-start>=600.:
                 return key
             if key not in seen:
                 seen[key]=memo[key]
@@ -153,14 +157,23 @@ def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20):
             ranked,meta=ranks[source]
             stats.update(meta);limit=seed_limit if arm in ENHANCED else 24
             paths=ranked.iter_until(start+600.) if multiple else ranked
+            if diversify:
+                pool,raw=mapping_policy.screen(paths,ms,modes,j,H,entry,x.cm.replay,start+600.)
+                selected=mapping_policy.choose(pool,"cap",limit)
+                stats.update(screened=len(pool),screen_attempts=raw,policy="Cap2+Potential")
+                paths=[(v["score"],*v["path"]) for v in selected]
+                ready={tuple(v["path"]):v["plan"] for v in selected}
             for _,*path in paths:
                 if done() or len(seen)>=limit:break
                 q=tuple(menu[i] for menu,i in zip(ms,path))
                 if q not in rawplans:
-                    p,ok=x.cm.replay(j,np.concatenate([stage[recipe] for stage,recipe in zip(modes,q)]),H,entry)
+                    if diversify:
+                        p,ok=ready[tuple(path)],True
+                    else:
+                        p,ok=x.cm.replay(j,np.concatenate([stage[recipe] for stage,recipe in zip(modes,q)]),H,entry)
                     rawplans[q]=certify(p) if ok else None
                 key=rawplans[q];stats["attempts"]+=1
-                if multiple and time.perf_counter()-start>=600.:break
+                if timed_search and time.perf_counter()-start>=600.:break
                 if key is None:stats["timing_failures"]+=1;continue
                 if key not in seen:
                     seen[key]=memo[key];stages.append(dict(id=key,stage="construct",origin=q))
@@ -171,7 +184,17 @@ def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20):
             if arm in ENHANCED:
                 used=set();picks=[]
                 metric="reference_J" if arm=="Reference-rank" else "J"
-                for key in sorted([k for k in seen if seen[k]["safe"]],key=lambda k:(seen[k][metric],k)):
+                safe=[k for k in seen if seen[k]["safe"]]
+                priority={k:seen[k][metric] for k in safe}
+                if diversify:
+                    thermal=plant.beta*np.repeat(ini[1:3],[8,4])
+                    for k in safe:
+                        priority[k]-=mapping_policy.potential(j,rec["plans"][k],width,len(ms),thermal,px)
+                ordered=sorted(safe,key=lambda k:(priority[k],k))
+                if recover_hot and arm=="Proposed" and not safe and seen:
+                    ordered=sorted(seen,key=lambda k:(seen[k]["peak"],seen[k]["J"],k))
+                    stats["hot_recovery"]=True
+                for key in ordered:
                     if len(used)==4 or done():break
                     mapping=seen[key]["mapping"]
                     if mapping in used:continue
@@ -190,9 +213,9 @@ def solve_case(case,methods=("Proposed",),menu_builder=None,*,seed_limit=20):
                     submit(refinements[frozen],"joint",key)
                 stats["seeds_for_joint"]=picks
         elapsed=time.perf_counter()-start
-        assert len(seen)<=seed_limit+4 and (multiple or elapsed<600),("unexpected budget exhaustion",arm,elapsed)
+        assert len(seen)<=seed_limit+4 and (timed_search or elapsed<600),("unexpected budget exhaustion",arm,elapsed)
         rec["methods"][arm]=dict(stats,winner=best(),certs=len(seen),events=stages,timeout=elapsed>=600.)
-    if "Reference-objective" in methods and "Proposed" in methods:
+    if "Reference-objective" in methods and "Proposed" in methods and not rec["methods"]["Proposed"].get("hot_recovery"):
         assert rec["methods"]["Reference-objective"]["seeds_for_joint"]==rec["methods"]["Proposed"]["seeds_for_joint"]
     return rec
 

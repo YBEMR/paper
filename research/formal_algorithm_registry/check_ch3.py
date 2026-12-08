@@ -1,53 +1,105 @@
-"""Read-only static version gate for the registered chapter 3 entries.
+"""Check the static identity of a registered Chapter 3 checkout without running it."""
 
-Run from the main registry checkout with --checkout pointing to the experiment
-worktree. This does not import the solver, validate runtime bindings, or run it.
-"""
 import argparse
 import json
 from pathlib import Path
 import subprocess
+
 
 REGISTRY = Path(__file__).resolve().parents[2] / "FORMAL_ALGORITHMS.json"
 
 
 def git(checkout, *args):
     return subprocess.check_output(
-        ["git", "-C", str(checkout), *args], text=True
+        ["git", "-C", str(checkout), *args], text=True, stderr=subprocess.PIPE
     ).strip()
+
+
+def check_profile(checkout, config):
+    profile = json.loads((checkout / config["frozen_profile"]).read_text(encoding="utf-8"))
+    reference = config["reference"]
+    expected = {
+        "algorithm": config["id"],
+        "map_rule": config["native"]["arm"],
+        "max_checks": config["max_timing_checks"],
+        "capacities_ticks": config["capacities_ticks"],
+        "search_limit_s": config["search_limit_s"],
+        "reference_map_rule": reference["arm"],
+        "reference_checks": reference["max_timing_checks"],
+    }
+    for key, value in expected.items():
+        if profile.get(key) != value:
+            raise SystemExit(f"BLOCKED: frozen profile disagrees with registry: {key}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkout", required=True, type=Path)
-    parser.add_argument("--entry", required=True, choices=("native", "formal"))
-    parser.add_argument("--arm", required=True)
+    parser.add_argument("--checkout", required=True, type=Path, help="Experiment worktree root")
+    parser.add_argument("--algorithm", help="Registry ID, defaulting to the current official version")
+    parser.add_argument("--entry", choices=("native", "reference", "formal"), default="native")
+    parser.add_argument("--arm", help="Declare the actual option for comparison with the registry")
     args = parser.parse_args()
-    config = json.loads(REGISTRY.read_text(encoding="utf-8"))["chapter3"]
-    if config["status"] != "official":
+
+    official = json.loads(REGISTRY.read_text(encoding="utf-8"))["chapter3"]
+    if official["status"] != "official":
         parser.error("No approved chapter 3 algorithm")
-    entry = config[args.entry]
-    if args.arm != entry["arm"]:
+    config = official
+    if args.algorithm is not None and args.algorithm != official["id"]:
+        config = official["archived_versions"].get(args.algorithm)
+        if config is None or config["status"] != "superseded":
+            parser.error(f"Unknown or unavailable chapter 3 algorithm: {args.algorithm!r}")
+
+    entry = config.get(args.entry)
+    if entry is None:
+        parser.error(f"Entry {args.entry!r} is not registered for {config['id']!r}")
+    entry_status = config["status"]
+    if args.entry == "reference":
+        entry_status = entry["status"]
+        entry = {**config["native"], **entry}
+    if args.arm is not None and args.arm != entry["arm"]:
         parser.error(f"Wrong arm for {args.entry}; require {entry['arm']!r}")
+
     checkout = args.checkout.resolve()
-    head = git(checkout, "rev-parse", "HEAD")
-    for rel, expected in entry["source_blobs"].items():
-        committed = git(checkout, "rev-parse", f"HEAD:{rel}")
+    head = git(checkout, "rev-parse", "--verify", "HEAD")
+    if head != entry["commit"]:
+        raise SystemExit(f"BLOCKED: require checkout at {entry['commit']}; found {head}")
+    hashes = entry["source_blobs"]
+    if not hashes:
+        raise SystemExit("BLOCKED: no registered source blobs")
+    for rel, expected in hashes.items():
+        committed = git(checkout, "rev-parse", "--verify", f"HEAD:{rel}")
         actual = git(checkout, "hash-object", "--no-filters", "--", rel)
         if committed != expected or actual != expected:
             raise SystemExit(f"BLOCKED: source mismatch: {rel}")
-    print(json.dumps({
+    if config is official:
+        check_profile(checkout, config)
+
+    result = {
         "static_version_check": "PASS",
         "algorithm_id": config["id"],
+        "algorithm_status": config["status"],
         "algorithm_commit": config["algorithm_commit"],
         "registered_entry_commit": entry["commit"],
         "execution_commit": head,
         "entry": entry["entry"],
-        "arm": args.arm,
-        "checked_files": len(entry["source_blobs"]),
+        "entry_kind": args.entry,
+        "entry_status": entry_status,
+        "arm": entry["arm"],
+        "checked_files": len(hashes),
         "runtime_binding_and_admission": "REQUIRED_SEPARATELY",
-    }, ensure_ascii=False))
+    }
+    if config is official:
+        result["cli_args"] = entry["cli_args"]
+        result["max_timing_checks"] = entry.get("max_timing_checks", config["max_timing_checks"])
+    print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        if isinstance(exc, subprocess.CalledProcessError):
+            details = exc.stderr.strip() or str(exc)
+        else:
+            details = str(exc)
+        raise SystemExit(f"BLOCKED: {details}") from exc

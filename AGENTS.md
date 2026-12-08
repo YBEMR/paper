@@ -2,9 +2,10 @@
 
 ## 正式算法版本准入（第三章）
 
-- 第三章当前正式算法、不可变提交、入口及历史版本统一读取根目录 [FORMAL_ALGORITHMS.md](FORMAL_ALGORITHMS.md) 与 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json)；此登记优先于历史报告中的默认实现及旧研究状态。
-- 第三章正式实验、消融、绘图、论文结果引用均须按登记核对实际执行版本与入口，完成静态源码、运行时绑定和中性预检。缺失或不一致即阻塞，禁止默认回退到历史两阶段；旧版仅用于明确标注的历史复现或消融。不得按内部 A/B 字母猜测算法。
-- 新批次在独立分支/工作区实施，不为同步版本盲目合并实验分支；正式版变更仅在用户确认后更新登记。正在运行的批次先核查证据，不自动重跑。
+- 第三章现行正式算法为 X1 平台的 MixedPrefix，默认配置为 `MixedPrefix384`，冻结提交为 `246cef9c7ebadcd0aeee233d8bfdf32cb7c381f5`。入口、对照配置、证据和被替代版本统一读取 [FORMAL_ALGORITHMS.md](FORMAL_ALGORITHMS.md) 与 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json)。
+- 正式实验前，按登记固定算法、执行提交、输入与预算，运行 `research/formal_algorithm_registry/check_ch3.py` 核对静态身份，并另行核对实际调用和运行证据。绘图及论文引用复用已登记的冻结证据，逐项核对其来源与比较口径。配置或来源不一致时停止。
+- 显式 `--map-rule MixedPrefix` 用于 1,536 次检查的同结构对照。原 `ch3-direct-thermal-v1` 已归档，复现时须显式选择旧算法及入口并标注用途。旧统一比较的 A/B、`Ch3-20` 和 `Ch3-60` 按其原批次说明解释。
+- 新批次在独立分支或工作区实施。正式版变更须由用户确认，登记时保留旧选择与替代关系。正在运行的批次先核查其证据。
 
 ## 版本提交与远程推送授权
 

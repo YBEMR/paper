@@ -111,7 +111,7 @@ def figures():
     chart("width","认证上界增量最大的八个登记工况",[r["tag"] for r in a],
           [float(r["delta_C"]) for r in a],"Core 上界减原上界（℃）",7,1,".4f","同一最终排程。差值仅表示认证保守程度的变化。")
     t=rows(OUT/"cold.csv")
-    chart("cold","独立入口串行计时",[r["tag"] for r in t],
+    chart("cold","Core 独立入口串行计时（Linux）",[r["tag"] for r in t],
           [tuple(float(r[k]) for k in ("median_s","min_s","max_s")) for r in t],"求解时间（s）",20,4,".3f","点表示中位数，线段表示三个冷进程的最小值和最大值。")
     a=rows(OUT/"adaptation_summary.csv")
     chart("common","独立适配共同样本",["Zhou","Li","CAuWS","Niknafs"],

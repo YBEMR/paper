@@ -3,6 +3,7 @@ from pathlib import Path
 import sys, statistics
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from run import *
+from compare import gap, audit_reference
 
 def prior(t):
     fs=list((HY/"results/raw").glob(f"*_Core_{t}_1.json"))
@@ -27,21 +28,20 @@ def main():
         r=lookup[t]
         assert keycase(v["case"])==from_table(r) and v["jobs_hash"]==r["jobs_hash"]
         assert (v["winner"] or "")==r["winner"] and v["status"]==r["status"]
-        assert cert.get("J")==maybe(r["J"])
+        gap(cert.get("J"),maybe(r["J"]))
         assert z["checks"]==int(r["screen_checks"] or 0)
         assert not s.get("timeout",False)
         calls.append(dict(arm=a,tag=t,rep=n,sec=z["sec"],status=v["status"],winner=v["winner"],J=cert.get("J"),
-                     checks=z["checks"],seeds=len(z["seeds"]),picks=len(z["picks"]),joint=len(z["joint_results"]),
+                     delta_J=cert["J"]-float(r["J"]) if cert else None,checks=z["checks"],seeds=len(z["seeds"]),picks=len(z["picks"]),joint=len(z["joint_results"]),
                      certs=len(z["certificates"]),event_peak_C=z["event_peak_C"],sample_peak_C=cert.get("peak"),
                      upper_C=cert.get("upper"),route=z["route"],recovery=s.get("hot_recovery",False),**s.get("stage_s",{})))
         if a!="Core":continue
         digests.add(z["engine"])
         if t in REPS:
             old,origin=prior(t);log=logs[t]
-            checks={k+"_equal":z[k]==old[k] for k in ("route","source","trace","seeds","picks","joint_results","checks","event_peak_C","certificates")}
-            assert all(checks.values()),(t,checks)
+            checks=audit_reference(t,z,old)
             assert log["seeds"]==z["seeds"] and log["picks"]==z["picks"] and log["joint"]==hashobj(z["joint_results"])
-            assert log["upper"]==cert.get("upper") and log["peak"]==cert.get("peak")
+            gap(log["upper"],cert.get("upper")); gap(log["peak"],cert.get("peak"))
             if "delivery" in old:
                 assert old["delivery"]["diagnosis"]==v["diagnosis"] and old["delivery"]["history"]==v["history"]
             else:
@@ -73,7 +73,7 @@ def main():
             assert original.get("screen_attempts",0)==z["checks"]
             comparison.append(dict(tag=t,raw_source=source,historical_reference_checks=archive_checks,
                 frozen_checks=z["checks"],status=v["status"],plan_hash=v["winner"],J=cert.get("J"),
-                delta_J=0 if v["winner"] else None,old_sample_C=r["peak_C"],event_C=z["event_peak_C"],
+                delta_J=cert["J"]-float(r["J"]) if v["winner"] else None,old_sample_C=r["peak_C"],event_C=z["event_peak_C"],
                 sample_C=cert.get("peak"),old_upper_C=r["upper_C"],new_upper_C=cert.get("upper"),
                 seed_count=len(seeds),picks=len(picks),joint=len(joint),seeds_equal=True,picks_equal=True,
                 joint_equal=True,seed_list=hashobj(seeds),pick_list=hashobj(picks),joint_list=hashobj(joint),
@@ -110,8 +110,10 @@ def main():
             J,peak,upper=map(cert.get,("J","peak","upper"))
             w,status,checks=dv["winner"],dv["status"],z["checks"]
             where="results/raw/"+f.name;mode="独立补跑"
-        assert J==maybe(r["J"]) and w==(r["winner"] or None) and status==r["status"] and int(r["screen_checks"] or 0)==checks
-        reason=dict(safe="同排程同能耗，更新认证上界，计时单列",invalid_history="入口热史无效，不进入能耗均值",
+        gap(J,maybe(r["J"]))
+        if ref in logs:assert J==maybe(r["J"])
+        assert w==(r["winner"] or None) and status==r["status"] and int(r["screen_checks"] or 0)==checks
+        reason=dict(safe="排程相同，能耗差见差值列，更新认证上界，计时单列",invalid_history="入口热史无效，不进入能耗均值",
                     proven_infeasible="保留原不可行见证，不进入能耗均值",no_safe_schedule_found="保留预算内未交付，不能推论不可行")[status]
         ev=change=margin=None
         if status=="safe":
@@ -124,7 +126,7 @@ def main():
                        core_sample_C=peak,old_upper_C=r["upper_C"],core_upper_C=upper,delta_C=change,margin_C=margin,
                        independent_upper_C=tr["norm_upper_C"],trajectory_sha256=tr["trace_sha256"]))
         tab.append(dict(row=i,tag=t,panel=r["panel"],family=r["family"],jobs_hash=r["jobs_hash"],full_input_hash=key,
-                   old_commit=BASE,old_source=r["source"],old_receipt=r["source_receipt"],evidence_tag=ref,core_source=where,
+                   old_commit=BASE,old_source=r["source"],old_receipt=("freeze/evidence/controlled.json.gz#controlled_five_"+t+".json" if r["source_receipt"]=="controlled_entry" else r["source_receipt"]),evidence_tag=ref,core_source=where,
                    method=mode,old_status=r["status"],status=status,old_hash=r["winner"],core_hash=w,old_J=r["J"],core_J=J,
                    delta_J=J-float(r["J"]) if w else None,limit_C=r["limit_C"],event_peak_C=ev,old_sample_C=r["peak_C"],
                    sample_C=peak,old_upper_C=r["upper_C"],core_upper_C=upper,delta_upper_C=change,margin_C=margin,

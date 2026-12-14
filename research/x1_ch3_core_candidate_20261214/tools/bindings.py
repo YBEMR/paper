@@ -3,6 +3,7 @@ import ast,sys,inspect,platform
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from evidence import *
+from compare import audit_reference
 sys.path.insert(0,str(ROOT))
 from algorithm.algorithm import _worker
 E=ALG/"engine"
@@ -126,8 +127,7 @@ def run():
         assert int(row["matches"])==expected
         now=data(OUT/f"raw/Core_{t}_1.json")
         prior=data(next((HY/"results/raw").glob("*_Core_"+t+"_1.json")))
-        assert prior["source"]==now["source"] and prior["trace"]==now["trace"]
-        assert hashlib.sha256((HY/"results/inputs"/(now["source"]+".json")).read_bytes()).hexdigest()==now["source"]
+        audit_reference(t,now,prior)
     print("AST checks",len(st),"runtime bindings",len(bindings),"routes",branches)
 
 if __name__=="__main__":run()

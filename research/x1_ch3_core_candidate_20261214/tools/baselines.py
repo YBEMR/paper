@@ -84,6 +84,7 @@ def audit():
         audits.append(dict(**b,source_receipt=src,role=purpose,seed=r.get("seed",""),input_hash=m["full_input_hash"],
                     input_equal=True,budget_equal=True,baseline_status=r["baseline_status"],baseline_J=r["baseline_J"],
                     core_status=m["status"],core_J=m["core_J"],core_hash=m["core_hash"],historical_paired=saving is not None,
+                    original_saving_pct=old_saving,delta_pct_point=saving-old_saving if saving is not None else None,
                     saving_pct=saving,old_upper_C=cert.get("upper"),event_C=rec.get("event_peak_C"),norm_upper_C=rec.get("norm_upper_C"),
                     replay=verdict,abs_error_J=rec.get("abs_error_J"),plan_source=rec.get("source"),historical_reuse=True,
                     search_certificate="入口拦截" if s.startswith("common_history:") else "旧认证路径，未改内部选择",
@@ -102,7 +103,11 @@ def audit():
                 assert equal(median(float(v[col]) for v in samples),r[col])
         saving=100*(1-float(m["core_J"])/float(r["baseline_J"])) if m["core_J"] and r["baseline_J"] else None
         assert equal(saving,r["saving_pct"])
+        dJ=float(m["core_J"])-float(r["baseline_J"]) if saving is not None else None
         line=dict(r,status=m["status"],J=m["core_J"],peak_C=m["sample_C"],event_C=m["event_peak_C"],
+                  original_saving_pct=r["saving_pct"],core_minus_baseline_J=dJ,
+                  same_schedule=(m["core_hash"]==r["baseline_winner"]) if r["baseline_winner"] and m["core_hash"] else None,
+                  comparison_1e_7J=(None if dJ is None else "tie" if abs(dJ)<=1e-7 else "win" if dJ<0 else "loss"),
                   upper_C=m["core_upper_C"],winner=m["core_hash"],saving_pct=saving,core_source=m["core_source"])
         details.append(line)
         for family in {r["family"],"all"}:grouped[r["scope"],family,r["arm"]].append(line)
@@ -118,12 +123,17 @@ def audit():
              (("mean_J","J"),("baseline_mean_J","baseline_J"),("mean_peak_C","peak_C"),("baseline_mean_peak_C","baseline_peak_C"))})
         for k,num in new.items():assert equal(num,orig[k]),(orig,k,num)
         result.append(dict(orig,**new,median_saving_pct=median(val) if val else None,
-                wins=sum(v>0 for v in val),ties=val.count(0),losses=sum(v<0 for v in val),
+                strict_wins=sum(v>0 for v in val),strict_ties=val.count(0),strict_losses=sum(v<0 for v in val),
+                wins_over_1e_7J=sum(r["comparison_1e_7J"]=="win" for r in both),
+                ties_within_1e_7J=sum(r["comparison_1e_7J"]=="tie" for r in both),
+                losses_over_1e_7J=sum(r["comparison_1e_7J"]=="loss" for r in both),
+                historical_mean_pct=orig["mean_saving_pct"],
+                delta_mean_pct_point=mean(val)-float(orig["mean_saving_pct"]) if both else None,
                 common_safe_tags="|".join(sorted(r["tag"] for r in both))))
     assert len(result)==96 and len(details)==631
     write(OUT/"baseline_summary.csv",result)
     print("verified",len(audits),"historical results",collections.Counter(r["replay"] for r in audits))
-    print([(r["arm"],r["paired"],round(r["mean_saving_pct"],5),r["losses"]) for r in result if r["scope"]=="formal" and r["family"]=="all"])
+    print([(r["arm"],r["paired"],round(r["mean_saving_pct"],5),r["strict_losses"]) for r in result if r["scope"]=="formal" and r["family"]=="all"])
 
 
 if __name__=="__main__":audit()

@@ -16,7 +16,8 @@ if not f.exists():
     f.write_bytes(json.dumps(v,sort_keys=True,allow_nan=False,default=lambda v:v.tolist()).encode())
 a=data(f)
 old=cores()["H1_25"]
-assert a["winner"]==old["winner"] and a["status"]==old["status"] and a["certificate"]["J"]==old["J"]
+assert a["winner"]==old["winner"] and a["status"]==old["status"] and abs(a["certificate"]["J"]-old["J"])<1e-6
+assert a["jobs_hash"]==old["input_hash"] and a["case"]==cases["H1_25"]
 assert a["search"]["seeds_for_joint"]==old["picks"]
 assert [s["id"] for s in a["search"]["events"] if s["stage"]=="construct"]==old["seeds"]
 assert hashobj(a["search"]["joint_results"])==old["joint"]

@@ -1,0 +1,5 @@
+for t in ['heavy_3','heavy_4','heavy_8']:test_order(t)
+a=run_case('heavy_3');checkref(a)
+trial(['heavy_3','heavy_4'],['Base','FullSort'],noheap,1,False)
+trial(['heavy_8'],['Base','BatchAll'],noheap,1,False)
+for t in ['ratio_4','ratio6_new']:test_mapping(t)

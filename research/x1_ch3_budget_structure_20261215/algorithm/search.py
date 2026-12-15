@@ -172,7 +172,13 @@ def screen(o,v,end):
                 flag='first' if first else 'other'
                 if first or not direct:
                     poolcount+=1
-                    (ordered if first else extra).append((pid,mid,plan,source,len(trace)+1))
+                    item=(pid,mid,plan,source,len(trace)+1)
+                    if not v['cover'] or len(ordered)+len(extra)<v['pool']:
+                        (ordered if first else extra).append(item)
+                    elif first and len(ordered)<v['seeds']:
+                        extra.pop()
+                        ordered.append(item)
+                    if v['cover']:assert len(ordered)+len(extra)<=v['pool']
         trace.append([source,score,path,flag,fid,mid,pid])
         if direct and len(ordered)>=v['seeds']:reason='seeds';break
         if not direct and poolcount>=v['pool'] and (not v['cover'] or len(ordered)>=v['seeds']):reason='pool';break

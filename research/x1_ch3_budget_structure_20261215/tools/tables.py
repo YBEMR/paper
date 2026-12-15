@@ -34,7 +34,7 @@ def summarize(d,k,r,base_run):
      baseline_status=base_run['status'],baseline_J=ref,delta_pct=100*(b/ref-1) if b and ref else None,
      lost=bool(ref and not b),unchanged_hash=r['winner']==base_run['winner'] if b else None,
      seed_list_sha=key(r['seeds']),pick_list_sha=key(r['picks']),trace_sha=r['trace'],verified_original=r.get('reference_equal'),
-     input_sha=d['input_sha'],calendar_sha=d['jobs_hash'])
+     input_sha=d['input_sha'],calendar_sha=d['jobs_hash'],retained=q.get('stored'),timing_mode=r['timing'],first_safe_s=r['first_safe_s'],elapsed_s=r['elapsed_s'],**r['times'])
 def table(stage,filename):
     rows=[];diff=[];rank=[]
     for d in obs(stage):

@@ -10,7 +10,11 @@ def run(stage,tag,variants,fresh=False):
         if v['name']=='C0':o.compare()
         if stage=='budget' and v['name']=='C0' and r['meta'].get('stop')=='pool':
             variants.append(cfg('pool256',pool=256))
-    save(output(stage,tag),o.archive())
+    payload=o.archive()
+    if stage=='links':
+        from ranks import diagnose
+        payload['ranks']=diagnose(o)
+    save(output(stage,tag),payload)
     print(stage,tag,[(k,r['meta'].get('checks'),len(r['seeds']),len(r['picks']),round(o.receipts[r['winner']]['J'],6) if r['winner'] else r['status']) for k,r in o.runs.items()],flush=True)
 def budget():
     return [cfg('C0')]+[cfg('checks'+str(n),checks=n) for n in (768,1536)]+[cfg('seeds'+str(n),seeds=n) for n in (28,32,40)]+[cfg('picks'+str(n),picks=n) for n in (6,8)]

@@ -122,7 +122,7 @@ def additive(layers,labels,linked,meta):
 def signature(mode):return digest((mode>=8).tobytes())
 def rank(o,v,meta,end):
     kind=v['kind'];mixed=repeated_mix(o.c['counts']);n=len(o.ms)
-    additive_path=kind in ('G','C4','L') or (kind in ('C0','C1') and mixed)
+    additive_path=kind in ('G','C4','L') or (kind in ('C0','C1','U') and mixed)
     ids=[list(range(len(q))) for q in o.ms]
     if additive_path or kind=='C3':
         layers,labels=groups(o,v['keep'])

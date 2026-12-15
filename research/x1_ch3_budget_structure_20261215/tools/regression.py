@@ -12,6 +12,7 @@ def pinned(p):
     # Local working copies may have pre-review CSVs. Use original repository paths in a clean checkout.
     f=CORE/p
     if CORE.parent!=ROOT.parent:f=ROOT/'work'/Path(p).name
+    assert digest(f.read_bytes())==read(ROOT/'protocols/accepted_evidence.json')[p],p
     return f
 def run():
     fixed()

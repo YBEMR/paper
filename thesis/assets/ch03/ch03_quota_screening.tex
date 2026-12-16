@@ -1,0 +1,109 @@
+% !TeX program = xelatex
+\documentclass[border=1.5mm,tikz]{standalone}
+\usepackage[UTF8,fontset=windows]{ctex}
+\usepackage{newtxmath,bm}
+\setmainfont{Times New Roman}
+\usetikzlibrary{arrows.meta}
+
+\definecolor{quotaFrame}{HTML}{555555}
+\definecolor{quotaAxis}{HTML}{444444}
+\definecolor{quotaBoundary}{HTML}{252525}
+\definecolor{quotaArea}{HTML}{D9E7F3}
+\definecolor{quotaInside}{HTML}{354B60}
+\definecolor{quotaOutside}{HTML}{969696}
+\definecolor{quotaBlue}{HTML}{285780}
+\definecolor{quotaOrange}{HTML}{A95624}
+
+\begin{document}
+% Illustrative values, independent of the experimental platform.
+% n=(8,8), execution times per task=(1,2) on GPU and (2,1) on NPU.
+% Incremental reference energies per task=(2,4) on GPU and (1,6) on NPU.
+% L_G=24-q_1-2q_2, L_N=2q_1+q_2, E_a^ref=48-q_1+2q_2.
+\def\quotaMax{8}
+\def\loadLimit{15}
+\def\energyContour{52}
+\pgfmathsetmacro{\gpuRhs}{24-\loadLimit}
+\pgfmathsetmacro{\boundCrossX}{(2*\loadLimit-\gpuRhs)/3}
+\pgfmathsetmacro{\boundCrossY}{(2*\gpuRhs-\loadLimit)/3}
+\pgfmathsetmacro{\balanceRhs}{24/3}
+\pgfmathsetmacro{\energyOffset}{(\energyContour-48)/2}
+
+\begin{tikzpicture}[
+  x=.77cm,y=.77cm,
+  font=\songti\fontsize{10.2}{13}\selectfont,
+  axis/.style={draw=quotaAxis,line width=.80pt,-{Stealth[length=1.8mm,width=1.25mm]}},
+  frame/.style={draw=quotaFrame,line width=.55pt},
+  tick/.style={draw=quotaAxis,line width=.55pt},
+  limit/.style={draw=quotaBoundary,line width=1.03pt},
+  balance/.style={draw=quotaBlue,line width=.86pt,dash pattern=on 4.2pt off 2.1pt on .9pt off 2.1pt},
+  energy/.style={draw=quotaOrange,line width=.86pt,dash pattern=on 4.0pt off 2.7pt},
+  key/.style={anchor=west,inner sep=0pt},
+  inside/.pic={\fill[quotaInside] (0,0) circle[radius=1.20pt];},
+  outside/.pic={\filldraw[fill=white,draw=quotaOutside,line width=.52pt] (0,0) circle[radius=.83pt];},
+  minload/.pic={
+    \fill[white] (0,0) circle[radius=3.65pt];
+    \filldraw[fill=white,draw=quotaBlue,line width=.94pt] (0,0) circle[radius=2.80pt];
+    \fill[quotaBlue] (0,0) circle[radius=1.05pt];
+  },
+  minenergy/.pic={
+    \filldraw[fill=quotaOrange,draw=white,line width=.58pt]
+      (0,3.65pt) -- (3.10pt,0) -- (0,-3.65pt) -- (-3.10pt,0) -- cycle;
+  }
+]
+  % The intersection of the quota box, L_G <= B, and L_N <= B.
+  \fill[quotaArea]
+    (0,{\gpuRhs/2}) -- (0,\quotaMax)
+    -- ({(\loadLimit-\quotaMax)/2},\quotaMax)
+    -- (\boundCrossX,\boundCrossY) -- cycle;
+  % The left and lower edges of the box coincide with the coordinate axes.
+  \draw[frame] (0,\quotaMax) -| (\quotaMax,0);
+  \draw[limit] (0,{\gpuRhs/2}) -- (\quotaMax,{(\gpuRhs-\quotaMax)/2});
+  \draw[limit] ({(\loadLimit-\quotaMax)/2},\quotaMax) -- ({\loadLimit/2},0);
+  \draw[balance] (0,\balanceRhs) -- (\balanceRhs,0);
+  \draw[energy] (0,\energyOffset) -- (\quotaMax,{\energyOffset+\quotaMax/2});
+
+  \draw[axis] (0,0) -- (8.80,0) node[below right,inner sep=1pt] {\(q_1\)};
+  \draw[axis] (0,0) -- (0,8.80) node[above left,inner sep=1pt] {\(q_2\)};
+  \node[below left,inner sep=2.5pt] at (0,0) {\(0\)};
+  \foreach \i in {2,4,6,8} {
+    \draw[tick] (\i,0) -- ++(0,-.15) node[below,inner sep=1.5pt] {\(\i\)};
+    \draw[tick] (0,\i) -- ++(-.15,0) node[left,inner sep=1.7pt] {\(\i\)};
+  }
+
+  % Draw each integer pair exactly once. The two optima are included in the 32 inside points.
+  \foreach \x in {0,...,\quotaMax} {
+    \foreach \y in {0,...,\quotaMax} {
+      \pgfmathtruncatemacro{\feasible}{(\x+2*\y>=\gpuRhs) && (2*\x+\y<=\loadLimit)}
+      \pgfmathtruncatemacro{\isRepresentative}{(\x==0 && \y==8) || (\x==7 && \y==1)}
+      \ifnum\isRepresentative=0\relax
+        \ifnum\feasible=1\relax
+          \pic at (\x,\y) {inside};
+        \else
+          \pic at (\x,\y) {outside};
+        \fi
+      \fi
+    }
+  }
+  \node[inner sep=0pt] at (2.70,2.52) {\(L_G=B\)};
+  \node[inner sep=0pt] at (5.16,6.53) {\(L_N=B\)};
+  \pic at (0,8) {minload};
+  \pic at (7,1) {minenergy};
+
+  \draw[frame] (9.28,7.59) rectangle (9.96,7.93);
+  \node[key] at (10.16,7.76) {截止时间允许的配额范围};
+  \fill[quotaArea] (9.28,6.73) rectangle (9.96,7.07);
+  \node[key] at (10.16,6.90) {满足负载上限的区域};
+  \draw[balance] (9.28,5.72) -- (9.96,5.72);
+  \node[key] at (10.16,5.72) {\(L_G=L_N\)};
+  \draw[energy] (9.28,4.86) -- (9.96,4.86);
+  \node[key] at (10.16,4.86) {参考增量能耗等值线（示例）};
+  \pic at (9.62,3.68) {inside};
+  \node[key] at (10.16,3.68) {满足筛选条件的整数配额};
+  \pic at (9.62,2.82) {outside};
+  \node[key] at (10.16,2.82) {未满足筛选条件的整数配额};
+  \pic at (9.62,1.96) {minload};
+  \node[key] at (10.16,1.96) {最大设备负载最小的配额 \((0,8)\)};
+  \pic at (9.62,1.10) {minenergy};
+  \node[key] at (10.16,1.10) {参考增量能耗最低的配额 \((7,1)\)};
+\end{tikzpicture}
+\end{document}

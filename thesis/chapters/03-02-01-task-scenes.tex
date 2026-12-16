@@ -1,0 +1,55 @@
+% !TeX root = ../main.tex
+\subsection{任务与多场景模型}
+\label{subsec:mp-task-scenes}
+
+本文采用第\ref{subsec:ch02-inference-tasks}节的阶段级任务模型，将推理请求划分为预处理、主推理和后处理三个依次执行的阶段。CPU 负责预处理和后处理，每个请求的主推理由 GPU 或 NPU 独立完成。各阶段采用给定的执行时长描述，阶段间的数据传输不单独建模。
+
+设系统中包含 $K$ 类推理任务，任务类别集合记为 $\mathcal K=\{1,2,\ldots,K\}$。同一类任务对应相同的模型计算类型，而各请求的释放时刻及截止时刻可以不同。将推理请求按给定的释放顺序编号，记第 $i$ 个推理请求为
+\begin{equation}
+  J_i=(k_i,r_i,d_i),\qquad k_i\in\mathcal K.
+  \label{eq:mp-request}
+\end{equation}
+
+式中，$k_i$ 为任务类别，$r_i$ 和 $d_i$ 分别表示请求的释放时刻和绝对截止时刻。若该请求的相对截止时间为 $D_i$，则有 $d_i=r_i+D_i$。
+
+为描述请求间的资源竞争，本文将 CPU 上的预处理资源和后处理资源建模为两个独立的串行执行资源。两者可并行处理不同请求，同一资源上的请求则须依次执行。记各请求的预处理和后处理时长分别为固定参数 $\delta_{\mathrm{pre}}$ 和 $\delta_{\mathrm{post}}$。预处理按照请求的释放顺序执行，设第 $i$ 个请求的预处理完成时刻为 $a_i$，取 $a_0=0$，则有
+\begin{equation}
+  a_i=\max\{r_i,a_{i-1}\}+\delta_{\mathrm{pre}}.
+  \label{eq:mp-preprocess-ready}
+\end{equation}
+
+由式\eqref{eq:mp-preprocess-ready}可按释放顺序预先算出各请求的主推理就绪时刻。设第 $i$ 个请求的主推理在 $c_i$ 时刻完成，CPU 随即执行后处理，直至 $c_i+\delta_{\mathrm{post}}$。如图\ref{fig:mp-request-stages}所示，请求须最迟在截止时刻完成全部三个阶段。由于所有请求共用一个后处理资源，来自两个加速器的结果还需错开交付，使各请求的后处理区间互不重叠。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.97\linewidth]{assets/ch03/ch03_request_timing.pdf}
+  \bicaption{端侧推理请求的阶段结构与时间约束示意图}{Stage structure and timing constraints of an edge inference request}
+  \label{fig:mp-request-stages}
+\end{figure}
+
+在实际应用中，端侧设备的任务需求会随运行状态发生变化。例如，当视觉感知设备由常规监测状态转入重点识别状态时，部分应用的请求释放速率可能提高，使各类请求的数量及占比随之改变。为描述这种负载变化，本文采用场景化建模方法\cite{kimha2023}，将设备的一段连续运行过程划分为若干相邻的场景。
+
+设任务流由 $S$ 个连续场景组成，同一任务流中各场景的持续时间为 $T_{\mathrm{sc}}$。令 $b_s=sT_{\mathrm{sc}}$，其中 $s=0,1,\ldots,S$，则第 $s$ 个场景对应时间区间 $[b_{s-1},b_s)$。记第 $s$ 个场景的任务需求向量为
+\begin{equation}
+  \bm{\lambda}_s=(\lambda_{s,1},\lambda_{s,2},\ldots,\lambda_{s,K}),\qquad s=1,2,\ldots,S.
+  \label{eq:mp-arrival-rates}
+\end{equation}
+
+其中，$\lambda_{s,k}$ 表示场景 $s$ 中第 $k$ 类请求的释放速率，单位为请求数每秒。不同场景的需求向量可以相同，也可以不同。本文按照各场景给定的释放速率构造请求释放序列，并将其作为已知输入。以请求的释放时刻为依据，第 $s$ 个场景的请求集合可表示为
+\begin{equation}
+  \mathcal J_s=\{J_i\mid b_{s-1}\le r_i<b_s\}.
+  \label{eq:mp-scene-requests}
+\end{equation}
+
+图\ref{fig:mp-scene-stream}给出了相邻场景的请求释放与执行过程。请求按释放时刻归属场景，其执行可以跨越场景边界。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.97\linewidth]{assets/ch03/ch03_scene_boundary.pdf}
+  \bicaption{多场景连续推理任务流示意图}{Illustration of a continuous inference workload across multiple scenarios}
+  \label{fig:mp-scene-stream}
+\end{figure}
+
+场景切换时，尚未完成的请求仍受原截止时间约束，其资源占用可延续至下一场景。为使最后一个场景内释放的请求有时间完成后续计算，在该场景结束后设置长度为 $T_{\mathrm{tail}}$ 的收尾时段。整个调度窗口为 $[0,H]$，其中 $H=b_S+T_{\mathrm{tail}}$。窗口内释放的所有请求均须完成。
+
+本文采用固定的时间粒度 $\Delta t$ 表示请求的时间参数及调度时刻，相关时刻与时长均以其整数倍表示。该离散化仅用于描述调度时序，系统温度仍按后续建立的连续热模型计算。

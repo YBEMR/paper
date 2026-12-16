@@ -1,0 +1,939 @@
+% !TeX root = ../main.tex
+% 第三章采用 MixedPrefix 的 Core 实现。模型和预算沿用 246cef9，算法与迁移证据见 1e92314。
+% YBEMR/paper/research/x1_ch3_core_candidate_20261214/，研究版本与正式登记分开。
+% 独立适配数据另见 552d6c7。参数选择对照使用原始实验版本。
+\chapter{连续热约束下的多场景异构推理节能调度}
+\label{chap:mixedprefix}
+\thispagestyle{others}
+\xiaosi
+
+\section{本章引言}
+
+端侧设备连续执行推理任务时，请求的释放速率和任务组成会随场景变化。若逐个请求选择能耗最低的加速器和频率，多个请求可能集中占用同一加速器，使后续请求难以按期完成。场景切换时，前一场景中尚未完成的请求仍可能占用计算资源，积存的热量也会影响后续请求执行时的温度。因此，单个请求或单个场景的节能效果难以直接反映整个任务流的系统总能耗。
+
+本章研究请求释放序列和初始运行状态已知条件下的多场景异构推理调度问题，目标是在满足请求截止时间和连续温度约束的前提下，最小化调度窗口内的系统总能耗。为此，本文提出热感知多场景联合调度算法 MixedPrefix，先利用分类配额分配请求，跨场景搜索初始调度方案，再固定设备映射和设备内执行顺序，利用动态规划优化各请求的频率与执行时刻。
+
+\section{系统模型}
+\label{sec:mp-system}
+
+\input{chapters/03-02-01-task-scenes}
+
+\subsection{处理器模型}
+\label{subsec:mp-processor-model}
+
+本文建立由 CPU、GPU 和 NPU 组成的异构多核处理器模型。CPU 采用固定运行配置，不参与频率优化。主推理阶段的可选加速器集合记为 $\mathcal U=\{G,N\}$，其中 $G$ 和 $N$ 分别表示 GPU 和 NPU。每个加速器均为独立的非抢占执行资源，同一时刻至多执行一个请求的主推理阶段，但两个加速器可以并行执行不同请求。
+
+两个加速器的运行频率可在各自的离散频率集合内独立调节。记加速器 $u\in\mathcal U$ 的可选频率集合为
+\[
+  \mathcal F_u=\{f_{u,1},f_{u,2},\ldots,f_{u,M_u}\},
+\]
+
+其中，$M_u$ 为加速器 $u$ 的可选频率数量，$f_{u,m}$ 为其第 $m$ 个可选运行频率。每个请求在主推理执行期间保持所选频率不变。
+
+各类请求的主推理均可在两个加速器上执行，所需时长取决于任务类别、执行设备和运行频率。记第 $k$ 类请求在加速器 $u$ 上以频率 $f\in\mathcal F_u$ 执行主推理所需的时间为 $\tau_{k,u}(f)$。同类请求在同一加速器上以相同频率执行时，主推理时长相同。若第 $i$ 个请求选择的执行设备和运行频率分别为 $u_i\in\mathcal U$ 和 $f_i\in\mathcal F_{u_i}$，主推理开始时刻为 $s_i$，则其完成时刻为
+\begin{equation}
+  c_i=s_i+\tau_{k_i,u_i}(f_i).
+  \label{eq:mp-inference-completion}
+\end{equation}
+
+加速器空闲时保持当前频率。若下一请求采用不同的频率，则将切换安排在该请求的主推理开始之前，使切换结束时刻与主推理开始时刻重合。这样，给定相邻请求的频率和执行时刻后，空闲与切换区间也随之确定。设单次频率切换时长为 $\delta_{\mathrm{sw}}$，则频率由 $f$ 切换至 $f'$ 所需的时间为
+\[
+  t_{\mathrm{sw}}(f,f')=
+  \begin{cases}
+  0,& f=f',\\
+  \delta_{\mathrm{sw}},& f\ne f',
+  \end{cases}
+  \qquad f,f'\in\mathcal F_u.
+\]
+
+对于加速器 $u$，记任务流开始时的初始运行频率为 $f_u^{(0)}\in\mathcal F_u$。首个请求的频率切换以该频率为依据，场景切换时不重置加速器频率。
+
+\subsection{功耗模型}
+\label{subsec:mp-power-model}
+
+根据第\ref{subsec:ch02-thermal-power}节介绍的功耗与温度之间的耦合关系，本文采用线性温度相关功耗模型描述各处理单元在不同运行状态下的瞬时功耗\cite{fan2013leakagethermal}：
+\begin{equation}
+  P_v(t)=P_v^{\mathrm{ref}}(t)+\beta_v(t)\left[T_v(t)-T_{\mathrm{ref}}\right].
+  \label{eq:mp-temperature-dependent-power}
+\end{equation}
+
+式中，$T_v(t)$ 为处理单元 $v$ 在时刻 $t$ 的温度，$T_{\mathrm{ref}}$ 为固定的功耗参考温度，$P_v^{\mathrm{ref}}(t)$ 为该处理单元在参考温度下的功耗，$\beta_v(t)$ 为温度相关功耗系数，单位为 W/K。参考功耗和温度相关功耗系数由处理单元当前的运行状态决定。
+
+CPU 的运行配置保持不变，但预处理与后处理阶段的执行会使其功耗发生变化。由于两个执行资源可以同时工作，本文在 CPU 的基础功耗上分别计入预处理和后处理产生的功耗增量，其参考功耗可表示为
+\begin{equation}
+  P_C^{\mathrm{ref}}(t)=P_C^0+\Delta P_{\mathrm{pre}}I_{\mathrm{pre}}(t)+\Delta P_{\mathrm{post}}I_{\mathrm{post}}(t).
+  \label{eq:mp-cpu-reference-power}
+\end{equation}
+
+式中，$P_C^0$ 为 CPU 的基础参考功耗，$\Delta P_{\mathrm{pre}}$ 和 $\Delta P_{\mathrm{post}}$ 分别为预处理和后处理产生的参考功耗增量。$I_{\mathrm{pre}}(t)$ 和 $I_{\mathrm{post}}(t)$ 为对应执行资源的状态变量，当资源执行相应计算阶段时取1，否则取0。本文将 CPU 的温度相关功耗系数 $\beta_C$ 设为固定参数。
+
+\begin{samepage}
+与 CPU 不同，两个加速器的功耗不仅取决于当前是否执行主推理，还与任务类别及运行频率有关。此外，运行频率的切换也会产生额外的功耗。因此，本文将加速器的运行状态划分为空闲、主推理及频率切换三种状态，各状态对应的功耗参数如表\ref{tab:mp-accelerator-power-states} 所示。\par
+\end{samepage}
+
+\begin{table}[H]
+  \centering\wuhao
+  \bicaption{加速器不同运行状态下的功耗参数}{Power parameters of accelerators in different operating states}
+  \label{tab:mp-accelerator-power-states}
+  \begin{tabularx}{.90\linewidth}{@{}Xcc@{}}
+    \toprule
+    运行状态 & 参考功耗 $P_u^{\mathrm{ref}}(t)$ & 温度相关功耗系数 $\beta_u(t)$ \\
+    \midrule
+    空闲 & $P_u^{\mathrm{idle}}(f)$ & $\beta_u^{\mathrm{idle}}(f)$ \\
+    第 $k$ 类请求的主推理 & $P_u^{\mathrm{idle}}(f)+\Delta P_{k,u}(f)$ & $\beta_{k,u}^{\mathrm{act}}(f)$ \\
+    频率切换 & $P_u^{\mathrm{idle}}(f)+\Delta P_{\mathrm{sw}}$ & $\beta_u^{\mathrm{idle}}(f)$ \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+其中，$P_u^{\mathrm{idle}}(f)$ 为加速器在频率 $f$ 下的空闲参考功耗，$\Delta P_{k,u}(f)$ 为执行第 $k$ 类请求的主推理时相对于空闲状态增加的参考功耗，$\Delta P_{\mathrm{sw}}$ 为频率切换期间产生的参考功耗增量。在频率切换期间，空闲参考功耗及温度相关功耗系数按照切换前的运行频率计算，切换完成后更新为目标频率所对应的参数。
+
+除上述三类处理单元外，本文还考虑可编程视觉加速器（Programmable Vision Accelerator, PVA）、动态随机存取存储器（Dynamic Random-Access Memory, DRAM）以及其他外围电路产生的功耗，并将其设为固定参数。因此，系统在时刻 $t$ 的总功耗可表示为
+\begin{equation}
+  \begin{aligned}
+  P_{\mathrm{sys}}(t)={}&P_C(t)+P_G(t)+P_N(t)\\
+  &+P_{\mathrm{PVA}}+P_{\mathrm{DRAM}}+P_{\mathrm{ext}}.
+  \end{aligned}
+  \label{eq:mp-system-power}
+\end{equation}
+
+式中，$P_{\mathrm{PVA}}$ 和 $P_{\mathrm{DRAM}}$ 分别为可编程视觉加速器和存储器的功耗，$P_{\mathrm{ext}}$ 为未纳入芯片热网络的其他外围功耗。
+
+\subsection{电热耦合模型}
+\label{subsec:mp-electrothermal-model}
+
+根据第\ref{subsec:ch02-thermal-coupling}节介绍的多节点热阻热容建模方法，可以将芯片的局部发热区域与散热结构分别表示为热节点\cite{skadron2003temperature,stan2003hotspot}。本文采用图\ref{fig:mp-eight-node-thermal-network} 所示的八节点等效热网络，其中，CPU、GPU、NPU、PVA 和 DRAM 分别对应一个局部热节点，公共散热路径由依次相连的三个热节点 $S_1$、$S_2$ 和 $S_3$ 表示，用于描述不同散热环节的热量传递与积存。各局部热节点通过相应的热阻与 $S_1$ 相连，因此即使不同处理单元之间没有直接相连的热阻，其温度仍会受到公共散热结构的影响。记热节点集合为
+\begin{equation}
+  \mathcal V_{\mathrm{th}}=\{C,G,N,\mathrm{PVA},\mathrm{DRAM},S_1,S_2,S_3\}.
+  \label{eq:mp-thermal-node-set}
+\end{equation}
+
+其中，前五个节点的发热功率由上一小节的功耗模型确定，后三个节点仅参与热量的传递与积存，不设置独立热源。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.92\linewidth]{assets/ch03/ch03_eight_node_thermal_network.pdf}
+  \bicaption{异构平台八节点热阻热容网络}{Eight-node thermal RC network of the heterogeneous platform}
+  \label{fig:mp-eight-node-thermal-network}
+\end{figure}
+
+记各节点的热容为 $C_v^{\mathrm{th}}$，由此构成热容矩阵 $\boldsymbol C_{\mathrm{th}}=\operatorname{diag}(C_v^{\mathrm{th}})$。对于任意两个直接相连的热节点 $v$ 和 $w$，令 $g_{vw}=1/R_{vw}$ 为二者之间的热导；对于不存在直接传热路径的节点，取 $g_{vw}=0$。记节点 $v$ 与环境之间的直接热导为 $g_{v,\mathrm{amb}}$，在本文的热网络中，仅 $S_3$ 对应的该项非零。热导矩阵 $\boldsymbol L_{\mathrm{th}}$ 的元素为
+\begin{equation}
+  (\boldsymbol L_{\mathrm{th}})_{vw}=
+  \begin{cases}
+  \displaystyle\sum_{z\in\mathcal V_{\mathrm{th}},\,z\ne v}g_{vz}+g_{v,\mathrm{amb}}, & v=w,\\[3pt]
+  -g_{vw}, & v\ne w.
+  \end{cases}
+  \label{eq:mp-thermal-conductance}
+\end{equation}
+
+\begin{samepage}
+根据式\eqref{eq:ch02-thermal-network}所示的热量平衡关系，热网络中各节点的温度变化由自身发热、节点间传热以及向环境散热共同决定。利用上述热容矩阵和热导矩阵，可以将各节点的热平衡方程统一写成矩阵形式：
+\[
+\boldsymbol C_{\mathrm{th}}\frac{\mathrm d\boldsymbol T(t)}{\mathrm dt}
+=\boldsymbol p(t)-\boldsymbol L_{\mathrm{th}}\boldsymbol T(t)
++\boldsymbol g_{\mathrm{amb}}T_{\mathrm{amb}}.
+\]
+\end{samepage}
+
+式中，$\boldsymbol T(t)$ 和 $\boldsymbol p(t)$ 分别为按照热节点集合所列顺序排列的温度向量和发热功率向量，$\boldsymbol g_{\mathrm{amb}}=(g_{v,\mathrm{amb}})_{v\in\mathcal V_{\mathrm{th}}}$ 为各节点与环境之间的直接热导向量，$T_{\mathrm{amb}}$ 为给定的环境温度。等式右侧后两项共同描述热网络中各节点的净传热作用。
+
+根据上一小节的功耗模型，处理单元的发热功率还与其温度相对于功耗参考温度的差值有关。为便于将温度相关功耗代入热平衡方程，本文以功耗参考温度 $T_{\mathrm{ref}}$ 为基准，定义热状态向量：
+\begin{equation}
+  \boldsymbol\theta(t)=\boldsymbol T(t)-T_{\mathrm{ref}}\boldsymbol 1,
+  \label{eq:mp-thermal-state}
+\end{equation}
+
+其中，$\boldsymbol 1$ 为与温度向量同维的全一列向量。记各热节点的参考功耗组成的向量为 $\boldsymbol p^{\mathrm{ref}}(t)$，温度相关功耗系数组成的向量为 $\boldsymbol\beta(t)$，并令 $\boldsymbol B(t)=\operatorname{diag}(\boldsymbol\beta(t))$。由式\eqref{eq:mp-temperature-dependent-power}可得，热网络中各节点的发热功率可统一表示为
+\[
+\boldsymbol p(t)=\boldsymbol p^{\mathrm{ref}}(t)+\boldsymbol B(t)\boldsymbol\theta(t).
+\]
+
+本文对 CPU、GPU 和 NPU 采用温度相关功耗模型。对于 PVA 和 DRAM，沿用第\ref{subsec:mp-power-model}节中的固定功耗设定，因而将其温度相关功耗系数取为零，参考功耗取为相应的固定功耗值。三个公共散热节点用于描述热量的传递与积存，不设置独立热源，因此其参考功耗和温度相关功耗系数均为零。这些节点仍参与热网络中的温度演化。
+
+由于 $T_{\mathrm{ref}}$ 为常数，温度向量与热状态向量的时间导数相同。由式\eqref{eq:mp-thermal-conductance}可知，热导矩阵每一行的元素之和等于该行对应节点与环境之间的直接热导，即 $\boldsymbol L_{\mathrm{th}}\boldsymbol 1=\boldsymbol g_{\mathrm{amb}}$。将 $\boldsymbol T(t)=\boldsymbol\theta(t)+T_{\mathrm{ref}}\boldsymbol 1$ 及上述发热功率表达式代入热平衡方程，并合并含有 $\boldsymbol\theta(t)$ 的项，可得本文的电热耦合方程：
+\begin{equation}
+  \boldsymbol C_{\mathrm{th}}\frac{\mathrm d\boldsymbol\theta(t)}{\mathrm dt}
+  =-\left[\boldsymbol L_{\mathrm{th}}-\boldsymbol B(t)\right]\boldsymbol\theta(t)
+  +\boldsymbol p^{\mathrm{ref}}(t)
+  +\boldsymbol g_{\mathrm{amb}}(T_{\mathrm{amb}}-T_{\mathrm{ref}}),
+  \label{eq:mp-electrothermal-dynamics}
+\end{equation}
+
+式中，$\boldsymbol L_{\mathrm{th}}$ 描述热网络的传热关系，$\boldsymbol B(t)$ 则反映温度变化对发热功率的影响。功耗参考温度用于确定温度相关功耗的计算基准，而环境温度决定热网络与外界环境之间的传热条件，二者不必相同。
+
+在建立电热耦合方程后，需要进一步根据给定的调度方案计算整个调度窗口内的温度变化及系统总能耗。当参考功耗和温度相关功耗系数保持不变时，该方程为常系数线性微分方程，可利用矩阵指数计算温度随时间的变化。然而，在连续推理过程中，任务执行及频率切换会改变处理单元的运行状态，使方程的系数随时间变化，因而不能在整个调度窗口内直接采用同一个常系数方程进行求解。
+
+对于给定的调度方案，电热耦合方程的系数虽然随时间变化，但具有分段恒定的特点。具体而言，各请求的预处理、主推理和后处理的开始与完成时刻，以及加速器频率切换的开始与结束时刻均可确定。在相邻两次运行状态变化之间，各处理单元的参考功耗和温度相关功耗系数保持不变，但实际功耗仍会随温度变化。因此，本文以各处理单元的运行状态变化时刻和调度窗口的起止时刻为边界，将整个调度窗口划分为若干功耗事件区间，如图\ref{fig:mp-power-event-intervals} 所示。这样便可将原方程的求解转化为各区间内常系数微分方程的求解。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.96\linewidth]{assets/ch03/ch03_power_event_intervals.pdf}
+  \bicaption{功耗事件区间划分示意图}{Illustration of power event interval partitioning}
+  \label{fig:mp-power-event-intervals}
+  \par\smallskip{\wuhao 注：示意调度方案，非实验数据。各事件时刻由所有执行资源的运行状态变化共同确定。\par}
+\end{figure}
+
+以图\ref{fig:mp-power-event-intervals} 中的区间 $[t_3,t_4)$ 为例，GPU 和 NPU 分别执行请求 $J_1$ 和 $J_2$ 的主推理阶段，CPU 的预处理和后处理资源均处于空闲状态。在该区间内，各处理单元的运行状态不变。对于任一功耗事件区间 $[t_\ell,t_{\ell+1})$，记参考功耗向量和温度相关功耗系数向量分别为 $\boldsymbol p_\ell^{\mathrm{ref}}$ 和 $\boldsymbol\beta_\ell$，则式\eqref{eq:mp-electrothermal-dynamics}可写为
+\begin{equation}
+  \frac{\mathrm d\boldsymbol\theta(t)}{\mathrm dt}
+  =\boldsymbol A_\ell\boldsymbol\theta(t)+\boldsymbol a_\ell,
+  \label{eq:mp-thermal-interval-dynamics}
+\end{equation}
+
+其中
+\begin{equation}
+  \begin{aligned}
+  \boldsymbol A_\ell&=\boldsymbol C_{\mathrm{th}}^{-1}
+  \left[\operatorname{diag}(\boldsymbol\beta_\ell)-\boldsymbol L_{\mathrm{th}}\right],\\
+  \boldsymbol a_\ell&=\boldsymbol C_{\mathrm{th}}^{-1}
+  \left[\boldsymbol p_\ell^{\mathrm{ref}}+\boldsymbol g_{\mathrm{amb}}(T_{\mathrm{amb}}-T_{\mathrm{ref}})\right].
+  \end{aligned}
+  \label{eq:mp-thermal-interval-coefficients}
+\end{equation}
+
+在当前区间内，$\boldsymbol A_\ell$ 和 $\boldsymbol a_\ell$ 均为常量。由热导矩阵的结构可知，$\boldsymbol A_\ell$ 的非对角元素非负。另一方面，当对称矩阵 $\boldsymbol L_{\mathrm{th}}-\operatorname{diag}(\boldsymbol\beta_\ell)$ 正定时，由于热容矩阵 $\boldsymbol C_{\mathrm{th}}$ 为正对角矩阵，$\boldsymbol A_\ell$ 与一个对称负定矩阵相似，因而各特征值均为负。本文所用热网络及功耗参数满足这一稳定性充分条件。
+
+式\eqref{eq:mp-thermal-interval-dynamics}描述了区间内温度随时间的变化。为了计算系统累计能耗，还需要对系统瞬时总功耗进行积分。由于系统功耗与温度有关，即使功耗参数在区间内保持不变，也不能直接按照恒定功耗计算区间能耗。记 $E(t)$ 为从调度窗口起点至时刻 $t$ 的系统累计能耗，其变化率等于系统瞬时总功耗。根据式\eqref{eq:mp-system-power}及前述发热功率表达式，有
+\begin{equation}
+  \frac{\mathrm d E(t)}{\mathrm dt}
+  =\boldsymbol 1^{\mathsf T}\boldsymbol p_\ell^{\mathrm{ref}}
+  +\boldsymbol\beta_\ell^{\mathsf T}\boldsymbol\theta(t)+P_{\mathrm{ext}},\qquad t\in[t_\ell,t_{\ell+1}).
+  \label{eq:mp-interval-energy-rate}
+\end{equation}
+
+式中，前两项分别为热网络中各节点的参考功耗之和及温度相关功耗修正量，最后一项为未纳入热网络的其他外围功耗。
+
+由式\eqref{eq:mp-thermal-interval-dynamics}和式\eqref{eq:mp-interval-energy-rate}可以看出，在同一功耗事件区间内，温度变化率和累计能耗变化率均可表示为热状态的线性函数与常数项之和，且各项系数均为常量。因此，可以将累计能耗与温度一起作为待求解的状态量，将温度求解和能耗积分统一到同一个线性微分方程中。为使两个方程中的常数项也能通过矩阵乘法表示，在状态向量中增加一个恒为 1 的分量。由此构造增广状态向量 $\boldsymbol z(t)=[\boldsymbol\theta(t)^{\mathsf T},1,E(t)]^{\mathsf T}$，在该区间内有
+\begin{equation}
+  \frac{\mathrm d\boldsymbol z(t)}{\mathrm dt}=\boldsymbol M_\ell\boldsymbol z(t),\qquad
+  \boldsymbol M_\ell=
+  \begin{bmatrix}
+  \boldsymbol A_\ell&\boldsymbol a_\ell&\boldsymbol 0\\
+  \boldsymbol 0^{\mathsf T}&0&0\\
+  \boldsymbol\beta_\ell^{\mathsf T}&\boldsymbol 1^{\mathsf T}\boldsymbol p_\ell^{\mathrm{ref}}+P_{\mathrm{ext}}&0
+  \end{bmatrix}.
+  \label{eq:mp-augmented-thermal-energy}
+\end{equation}
+
+由于增广状态矩阵 $\boldsymbol M_\ell$ 在当前区间内保持不变，给定区间起点的状态后，即可利用矩阵指数同时计算区间内任意时刻的温度和累计能耗。设区间长度为 $h_\ell=t_{\ell+1}-t_\ell$，则区间末端的状态为
+\begin{equation}
+  \boldsymbol z(t_{\ell+1})=\exp(\boldsymbol M_\ell h_\ell)\boldsymbol z(t_\ell).
+  \label{eq:mp-thermal-energy-transition}
+\end{equation}
+
+式\eqref{eq:mp-thermal-energy-transition}给出了单个功耗事件区间的状态转移关系。虽然处理单元的运行状态会在事件时刻发生变化，但各热节点的温度和系统累计能耗在该时刻仍保持连续。因此，上一事件区间的末端状态可以直接作为下一事件区间的初始状态。只要给定调度窗口起点的状态，就可以按照各事件区间的先后顺序进行计算。
+
+调度窗口开始前的运行历史称为入口热历史。若系统已达到空闲热平衡，则由加速器初始频率和环境温度确定初始热状态。若给定历史负载，则取其执行结束时的热状态为初始热状态，并要求整个历史过程满足温度约束。取 $E(0)=0$，从调度窗口起点依次传播热状态和累计能耗，直至结束时刻 $H$，即可得到整个运行过程的温度轨迹及系统总能耗：
+\begin{equation}
+  E_{\mathrm{sys}}=E(H)=\int_0^H P_{\mathrm{sys}}(t)\,\mathrm dt.
+  \label{eq:mp-window-energy}
+\end{equation}
+
+场景边界处沿用上一场景的末端状态，温度和累计能耗均连续传递。本文监测五个局部热节点和公共散热节点 $S_2$ 的温度，监测节点集合记为
+\[
+\mathcal V_{\mathrm{obs}}=\{C,G,N,\mathrm{PVA},\mathrm{DRAM},S_2\}.
+\]
+
+即使一个功耗事件区间内的参数保持不变，节点之间仍在传递热量，某个节点的最高温度可能出现在区间内部。
+
+\section{问题定义与调度方案评价}
+\label{sec:mp-problem-formulation}
+
+\subsection{调度变量与时序约束}
+\label{subsec:mp-timing-constraints}
+
+设调度窗口内共有 $n$ 个请求，请求释放序列、加速器初始频率及系统初始热状态已知，各执行资源在窗口起点均可用。预处理顺序已定，后处理在主推理结束时立即开始。因此，对每个请求只需确定主推理所用的加速器 $u_i$、运行频率 $f_i$ 和开始时刻 $s_i$。各请求与所选加速器之间的对应关系称为设备映射。将完整调度方案记为
+\begin{equation}
+  \boldsymbol x=\bigl((u_i,f_i,s_i)\bigr)_{i=1}^{n}.
+  \label{eq:mp-schedule-decision}
+\end{equation}
+
+其中，频率取自所选加速器的离散频率集合，开始时刻落在间隔为 $\Delta t$ 的时间网格上，即
+\begin{equation}
+  u_i\in\mathcal U,\qquad
+  f_i\in\mathcal F_{u_i},\qquad
+  s_i\in\Delta t\,\mathbb Z_{\geq 0},
+  \quad i=1,\ldots,n.
+  \label{eq:mp-decision-domain}
+\end{equation}
+
+\textbf{（1）请求执行与截止时间约束}\quad 第 $i$ 个请求的主推理须在预处理完成后才能开始，因而有
+\begin{equation}
+  s_i\geq a_i,\qquad i=1,\ldots,n.
+  \label{eq:mp-request-ready}
+\end{equation}
+
+主推理完成时刻 $c_i$ 由式\eqref{eq:mp-inference-completion}确定。计入后处理时长后，请求最迟须在绝对截止时刻 $d_i$ 和窗口结束时刻 $H$ 中较早的时刻完成，即
+\begin{equation}
+  c_i+\delta_{\mathrm{post}}\leq\min\{d_i,H\},
+  \qquad i=1,\ldots,n.
+  \label{eq:mp-request-deadline}
+\end{equation}
+
+\textbf{（2）加速器执行与频率切换约束}\quad 将分配至加速器 $u$ 的 $n_u$ 个请求按主推理开始时刻排序，得到设备内执行顺序。依次记各请求的编号为 $i_{u,1},\ldots,i_{u,n_u}$。同一加速器上的主推理须串行执行，若相邻请求的频率不同，还须留出切换时间，故有
+\begin{equation}
+  s_{i_{u,j}}\geq
+  c_{i_{u,j-1}}+
+  t_{\mathrm{sw}}(f_{i_{u,j-1}},f_{i_{u,j}}),
+  \quad u\in\mathcal U,\quad j=2,\ldots,n_u.
+  \label{eq:mp-accelerator-sequential}
+\end{equation}
+
+首个请求的切换时间由加速器的初始频率 $f_u^{(0)}$ 和该请求的运行频率决定，因而有
+\begin{equation}
+  s_{i_{u,1}}\geq t_{\mathrm{sw}}(f_u^{(0)},f_{i_{u,1}}),
+  \qquad u\in\mathcal U,\quad n_u>0.
+  \label{eq:mp-initial-frequency-switch}
+\end{equation}
+
+\textbf{（3）共享后处理资源约束}\quad 任意两个请求 $i$ 和 $j$ 的后处理区间分别为 $[c_i,c_i+\delta_{\mathrm{post}})$ 和 $[c_j,c_j+\delta_{\mathrm{post}})$。两区间长度相同，互不重叠的条件为
+\begin{equation}
+  |c_i-c_j|\geq\delta_{\mathrm{post}},
+  \qquad 1\leq i<j\leq n.
+  \label{eq:mp-shared-postprocess}
+\end{equation}
+
+该条件也适用于分配至不同加速器的请求。因此，即使两个加速器各自满足串行执行与频率切换约束，仍须协调两者的主推理完成时刻。
+
+\subsection{连续温度约束与优化目标}
+\label{subsec:mp-thermal-objective}
+
+给定满足时序约束的调度方案 $\boldsymbol x$，各处理单元的运行状态及功耗事件即可确定。根据第\ref{subsec:mp-electrothermal-model}节的电热耦合模型，记热节点 $v$ 的温度轨迹为 $T_v(t;\boldsymbol x)$。所有监测节点共用温度上限 $T_{\max}$（简称温限），在整个调度窗口内均须满足
+\begin{equation}
+  T_v(t;\boldsymbol x)\leq T_{\max},
+  \qquad v\in\mathcal V_{\mathrm{obs}},\quad t\in[0,H].
+  \label{eq:mp-continuous-temperature}
+\end{equation}
+
+以 $\mathcal X_{\mathrm{feas}}$ 表示满足式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-continuous-temperature}的调度方案集合。由式\eqref{eq:mp-window-energy}计算方案 $\boldsymbol x$ 在整个窗口内的系统总能耗，记为 $E_{\mathrm{sys}}(\boldsymbol x)$。该能耗包含执行、空闲和切换期间的功耗贡献，并随温度轨迹而变化。由此得到连续热约束下的多场景异构推理节能调度问题
+\begin{equation}
+  \begin{aligned}
+    \min_{\boldsymbol x}\quad & E_{\mathrm{sys}}(\boldsymbol x)\\
+    \mathrm{s.t.}\quad & \boldsymbol x\in\mathcal X_{\mathrm{feas}}.
+  \end{aligned}
+  \label{eq:mp-optimization-problem}
+\end{equation}
+
+\subsection{调度方案的可行性检验}
+\label{subsec:mp-schedule-evaluation}
+
+对给定方案，先按式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检查变量取值和执行时序。其中，共享后处理资源的互斥性可通过对全部主推理完成时刻排序、检查相邻时刻的间隔来判断。对通过时序检验的方案，按式\eqref{eq:mp-thermal-energy-transition}依次计算功耗事件区间的末端状态，从而得到系统总能耗和各事件时刻的节点温度。
+
+当温度峰值出现在区间内部时，端点温度可能都低于温限。为检验式\eqref{eq:mp-continuous-temperature}，还需估计区间内温度可能达到的最大值。区间内任意时刻到较近端点的距离至多为区间长度的一半。若能限制这段时间内温度的最大变化幅度，便可由端点温度得到整个区间的温度上界。
+
+在功耗事件区间 $[t_\ell,t_{\ell+1}]$ 内，式\eqref{eq:mp-thermal-interval-dynamics}中的 $\boldsymbol A_\ell$ 和 $\boldsymbol a_\ell$ 保持不变。令 $h_\ell=t_{\ell+1}-t_\ell$，以秒为单位。由区间起点的右侧变化率 $\boldsymbol g_\ell=\boldsymbol A_\ell\boldsymbol\theta(t_\ell)+\boldsymbol a_\ell$ 出发，对热状态方程求导，得到区间内的温度变化率
+\begin{equation}
+  \dot{\boldsymbol\theta}(t_\ell+\delta)
+  =\exp(\boldsymbol A_\ell\delta)\boldsymbol g_\ell,
+  \qquad 0\leq\delta<h_\ell .
+  \label{eq:mp-interval-rate-propagation}
+\end{equation}
+
+向量的无穷范数等于各分量绝对值的最大值，相应的矩阵无穷范数等于各行元素绝对值之和的最大值。由矩阵指数的级数展开和范数的次乘性，有
+\[
+  \|\exp(\boldsymbol A_\ell\delta)\|_\infty
+  \leq \sum_{j=0}^{\infty}\frac{\delta^j\|\boldsymbol A_\ell\|_\infty^j}{j!}
+  \leq \exp\!\left(h_\ell\|\boldsymbol A_\ell\|_\infty\right).
+\]
+因此，整个区间内各热节点温度变化率的绝对值均不超过 $D_\ell$，其中
+\begin{equation}
+  D_\ell=\exp\!\left(h_\ell\|\boldsymbol A_\ell\|_\infty\right)
+  \left\|\boldsymbol A_\ell\boldsymbol\theta(t_\ell)+\boldsymbol a_\ell\right\|_\infty .
+  \label{eq:mp-thermal-slope-upper-bound}
+\end{equation}
+
+对区间内任意时刻 $t$，记距其较近的端点时刻为 $t^\ast$。从该端点到 $t$ 对温度变化率积分，得到
+$|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
+由此，所有监测节点在该区间内的温度上界可取为
+\begin{equation}
+  U_\ell=\max_{v\in\mathcal V_{\mathrm{obs}}}
+    \max\{T_v(t_\ell),T_v(t_{\ell+1})\}+\frac{h_\ell}{2}D_\ell .
+  \label{eq:mp-interval-temperature-upper-bound}
+\end{equation}
+
+计算 $D_\ell$ 时计入全部热节点的变化率，取端点最高温度时只需考虑监测节点。若 $U_\ell\leq T_{\max}$，则区间内所有监测节点均满足温度约束。若端点温度均未超过温限而 $U_\ell>T_{\max}$，则仅凭该上界尚不能判定区间内部是否超温。
+
+如图\ref{fig:mp-thermal-bound-subdivision}所示，对于尚不能判定的区间，取中点 $t_{\mathrm m}=(t_\ell+t_{\ell+1})/2$，按式\eqref{eq:mp-thermal-energy-transition}传播半个区间，得到中点热状态。以各子区间的起点状态和长度重新计算变化率上界及温度上界 $U_{\ell,\mathrm L}$、$U_{\ell,\mathrm R}$，仅对仍无法判定的子区间继续二分。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.96\linewidth]{assets/ch03/ch03_thermal_bound_subdivision.pdf}
+  \bicaption{功耗事件区间内的温度上界及细分检验示意图}{Temperature bounds and interval subdivision}
+  \label{fig:mp-thermal-bound-subdivision}
+\end{figure}
+
+将各监测节点在功耗事件区间端点及细分中点处的最高温度称为采样峰温。为减小舍入误差的影响，检验时采用两项数值容差。若采样温度高于温限的幅度大于 $10^{-8}$\,℃，则判定方案超温。若区间上界低于温限的幅度不小于 $10^{-7}$\,℃，则该区间通过检验。对其余区间继续二分，直至满足上述判据或区间长度小于 $\Delta t/1024$。达到该尺度仍不能判定的区间记为数值未决。细分只改变温度的检验位置，不改变请求的执行时刻和调度网格。
+
+只有时序检验和所有区间的温度检验均通过时，才将方案计入可行结果。数值未决表示当前精度下尚不能确认该方案满足温度约束。上述判据用于检验给定电热模型下的调度方案，原问题的温度限制仍由式\eqref{eq:mp-continuous-temperature}给出。
+
+\section{热感知多场景联合调度算法}
+\label{sec:mp-scheduling-algorithm}
+
+\subsection{算法总体思路}
+\label{subsec:mp-algorithm-framework}
+
+在式\eqref{eq:mp-optimization-problem}中，执行设备与运行频率的选择影响各请求的主推理时长和功耗，执行时序则影响请求间的资源竞争和系统温度的变化。若暂不考虑约束，每个请求有 $M_G+M_N$ 种加速器与频率组合。对于 $n$ 个请求，仅这两项决策就有 $(M_G+M_N)^n$ 种组合，每种组合下还需确定各请求的执行时刻。因此，直接对全部调度变量进行联合搜索具有较大的求解开销。
+
+{\xeCJKsetup{CJKglue={\hskip 0pt plus .15em minus .055em}}为降低联合优化的难度，本文提出热感知多场景联合调度算法 MixedPrefix，将求解过程划分为初始调度方案搜索和细粒度频率与时序优化两个阶段，\mbox{如图\ref{fig:mp-overall-framework}所示。}\par}
+
+第一阶段搜索能耗较低且具有进一步优化空间的初始调度方案，主要包括分类配额筛选、局部调度配置构造和跨场景组合搜索三个环节。首先，在各场景内为两个加速器分别设定统一频率，遍历两者的频率组合，用分类配额表示各类请求的分配数量，筛选参考增量能耗较低或最大设备负载较小的代表性配额。其次，通过交织分配确定各请求的执行设备，结合局部时序检验构造各场景的候选调度配置。最后，利用场景平均功耗模型估计组合能耗，根据任务需求的变化与重复特征组织跨场景组合搜索。对选出的组合构造完整执行时序，按第\ref{subsec:mp-schedule-evaluation}节的方法计算时序可行方案的系统总能耗和温度轨迹，并检验连续温度约束。
+
+第二阶段利用各请求的时间余量调整运行频率与执行时刻。算法结合系统总能耗与预计节能潜力，从可行的初始方案中筛选待优化方案。若时序可行的初始方案均未通过连续温度检验，则优先选择采样峰温较低的方案。优化时固定设备映射和设备内执行顺序，解除统一频率限制。算法基于初始方案的温度轨迹估算能耗，利用动态规划依次优化两个加速器上各请求的频率与执行时刻。重新检验时序与连续温度约束后，从两个阶段获得的全部可行方案中选取系统总能耗最低者。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.935\linewidth]{assets/ch03/ch03_mixedprefix_overall_framework.pdf}
+  \captionsetup{justification=centering,singlelinecheck=false}
+  \bicaption{热感知多场景联合调度算法总体框图}{Overview of the MixedPrefix scheduling algorithm}
+  \label{fig:mp-overall-framework}
+  \par\smallskip
+  \parbox{.90\linewidth}{\centering\wuhao\setlength{\baselineskip}{13pt}若未得到时序可行的初始方案，则跳过第二阶段。\par}
+\end{figure}
+
+\subsection{基于任务类别的配额筛选}
+\label{subsec:mp-class-quota-analysis}
+
+给定频率组合后，同类请求在同一加速器上的主推理时长与参考增量能耗相同，可根据各类请求的分配数量初步比较方案。本文先根据截止时间确定分类配额的取值范围，再依据计算负载与参考增量能耗筛选代表性配额。
+
+\begin{samepage}
+\textbf{（1）分类配额及其取值范围}\quad 设场景 $s$ 中加速器 $u$ 的运行频率为 $\bar f_{s,u}\in\mathcal F_u$。由统一频率限制，场景 $s$ 内释放的请求 $J_i$ 的运行频率满足
+\begin{equation}
+  f_i=\bar f_{s,u_i},\qquad J_i\in\mathcal J_s.
+  \label{eq:mp-scene-uniform-frequency}
+\end{equation}
+\end{samepage}
+
+场景内各类请求的释放速率固定。若直接统计整个场景的请求数，配额的取值范围会随场景持续时间增长。本文在长度为 $T_{\mathrm{tpl}}$ 的局部任务模板内确定分配数量，并在同一场景中重复使用该模板的分配方式。模板内第 $k$ 类请求数为 $n_{s,k}=\lambda_{s,k}T_{\mathrm{tpl}}$，所选模板长度和释放速率使其为整数。下文讨论单个模板，省略场景下标，记频率组合为 $(f_G,f_N)$。
+
+用分配至 NPU 的第 $k$ 类请求数 $q_k$ 表示该类任务的分配配额，其余 $n_k-q_k$ 个请求分配至 GPU。各类任务的配额组成向量
+\begin{equation}
+  \boldsymbol q=(q_1,q_2,\ldots,q_K),\qquad q_k\in\{0,1,\ldots,n_k\}.
+  \label{eq:mp-class-allocation-quota}
+\end{equation}
+
+在不考虑约束的情况下，逐个请求选择加速器共有 $2^{\sum_{k=1}^{K}n_k}$ 种分配方式。按类别统计分配数量后，只需考察 $\prod_{k=1}^{K}(n_k+1)$ 个配额向量。同一配额可对应多种请求分配方式，它们在各加速器上的主推理总时长相同，但请求的等待时间和加速器温度仍可能不同。
+
+请求的截止时间进一步限制了配额的取值。设模板中请求 $i$ 的预处理完成时刻和绝对截止时刻分别为 $\widetilde a_i$ 和 $\widetilde d_i$。假定模板起点的预处理资源可用，按式\eqref{eq:mp-preprocess-ready}计算 $\widetilde a_i$。从预处理完成至截止时刻的时间中扣除后处理时长，得到可用于主推理的最大时长
+\begin{equation}
+  w_i^{\mathrm{main}}=\widetilde d_i-\widetilde a_i-\delta_{\mathrm{post}}.
+  \label{eq:mp-template-main-time-window}
+\end{equation}
+
+若某个请求在两个加速器上的主推理时长均超过 $w_i^{\mathrm{main}}$，则舍弃当前频率组合。否则，必须分配至 NPU 的请求数给出配额下限，能够在 NPU 上按期完成的请求数给出配额上限。记第 $k$ 类请求的编号集合为 $\mathcal I_k$，则有
+\begin{equation}
+  \begin{aligned}
+  q_k^{\min}&=\left|\left\{i\in\mathcal I_k:\tau_{k,G}(f_G)>w_i^{\mathrm{main}}\right\}\right|,\\
+  q_k^{\max}&=\left|\left\{i\in\mathcal I_k:\tau_{k,N}(f_N)\leq w_i^{\mathrm{main}}\right\}\right|.
+  \end{aligned}
+  \label{eq:mp-deadline-quota-bounds}
+\end{equation}
+
+综合各类请求的时间要求，得到给定频率组合下的配额集合
+\begin{equation}
+  \mathcal Q_{\mathrm d}(f_G,f_N)=\left\{\boldsymbol q\in\mathbb Z^K\;\middle|\;q_k^{\min}\leq q_k\leq q_k^{\max},\quad k\in\mathcal K\right\}.
+  \label{eq:mp-deadline-quota-set}
+\end{equation}
+
+\begin{samepage}
+\textbf{（2）计算负载与参考增量能耗}\quad 即使每个请求单独执行时均能按期完成，多个请求集中在同一加速器上仍可能因排队而错过截止时间。将各加速器上所有请求的主推理时长相加，得到 GPU 和 NPU 的计算负载
+\begin{equation}
+  \begin{aligned}
+  L_G(\boldsymbol q)&=\sum_{k=1}^{K}(n_k-q_k)\tau_{k,G}(f_G),\\
+  L_N(\boldsymbol q)&=\sum_{k=1}^{K}q_k\tau_{k,N}(f_N).
+  \end{aligned}
+  \label{eq:mp-quota-device-workload}
+\end{equation}
+\end{samepage}
+
+两个加速器可并行工作，但同一加速器上的主推理须串行执行。因此，完成全部主推理所需的时间至少为两个加速器计算负载中的较大值。称该值为最大设备负载，记为
+\begin{equation}
+  L(\boldsymbol q)=\max\{L_G(\boldsymbol q),L_N(\boldsymbol q)\}.
+  \label{eq:mp-quota-maximum-workload}
+\end{equation}
+
+配额还决定了各加速器用于主推理的参考增量能耗。此时尚未安排请求的执行时刻，无法确定温度轨迹，故先在功耗参考温度下比较主推理相对于同频率空闲状态增加的能耗。由表\ref{tab:mp-accelerator-power-states}可知，第 $k$ 类请求在加速器 $u$ 上的参考增量能耗为
+\begin{equation}
+  e_{k,u}^{\mathrm{ref}}(f_u)=\Delta P_{k,u}(f_u)\tau_{k,u}(f_u).
+  \label{eq:mp-task-reference-incremental-energy}
+\end{equation}
+
+按各类请求的分配数量加权求和，得到模板内的主推理参考增量能耗
+\begin{equation}
+  E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q)=\sum_{k=1}^{K}\left[(n_k-q_k)e_{k,G}^{\mathrm{ref}}(f_G)+q_ke_{k,N}^{\mathrm{ref}}(f_N)\right].
+  \label{eq:mp-quota-reference-incremental-energy}
+\end{equation}
+
+由式\eqref{eq:mp-quota-device-workload}和式\eqref{eq:mp-quota-reference-incremental-energy}可知，参考增量能耗最低的配额未必使最大设备负载最小。例如，若某个请求在 NPU 上的参考增量能耗更低，而 NPU 的负载已高于 GPU，则将该请求由 GPU 转至 NPU 虽可降低参考增量能耗，却会提高完成全部主推理所需时间的下界。
+
+\textbf{（3）代表性配额的选择}\quad 为兼顾计算负载与能耗，算法在给定的负载上限下，分别保留参考增量能耗较低和最大设备负载较小的配额。设负载筛选上限为 $B$，则满足单请求时间要求和设备负载限制的配额集合为
+\begin{equation}
+  \mathcal Q_B(f_G,f_N)=\left\{\boldsymbol q\in\mathcal Q_{\mathrm d}(f_G,f_N):L_G(\boldsymbol q)\leq B,\quad L_N(\boldsymbol q)\leq B\right\}.
+  \label{eq:mp-workload-screened-quota-set}
+\end{equation}
+
+图\ref{fig:mp-quota-screening}以两类任务为例说明配额的筛选过程。矩形给出了单请求时间要求所允许的配额范围，其中同时满足两个加速器负载限制的整数点构成 $\mathcal Q_B(f_G,f_N)$。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.96\linewidth]{assets/ch03/ch03_quota_screening.pdf}
+  \bicaption{给定频率组合下的配额筛选示意图}{Illustration of quota screening for a fixed frequency pair}
+  \label{fig:mp-quota-screening}
+  \par\smallskip
+  \parbox{.96\linewidth}{\centering\wuhao\setlength{\baselineskip}{13pt}图中配额空间由示意参数构造，未采用实验平台数据。\par}
+\end{figure}
+
+图中的配额 $(0,8)$ 和 $(7,1)$ 都使两个加速器的负载相等。前者的最大设备负载最小，后者的参考增量能耗最低。若将负载上限收紧，后者可能被排除。为保留不同负载水平下的代表性配额，算法设置多档筛选上限 $\mathcal B=\{B_1,\ldots,B_m\}$，其中 $0<B_1<\cdots<B_m\leq T_{\mathrm{tpl}}$。
+
+对每个 $B\in\mathcal B$，若 $\mathcal Q_B(f_G,f_N)$ 非空，则分别选取参考增量能耗最低的至多 $R_E(K)$ 个配额和最大设备负载最小的至多 $R_L(K)$ 个配额。首要指标相同时，优先选择另一指标较小者。合并各档结果并去重，即得到当前频率组合下的代表性配额。负载上限仅用于筛选候选，具体请求能否按期完成还需检验执行时序。
+
+对于两类任务，直接枚举式\eqref{eq:mp-deadline-quota-set}中的整数对，剔除负载超过 $B$ 的配额。对于四类任务，固定前三类配额后，可由两个加速器的剩余容量直接确定第四类配额的枚举范围。
+
+\begin{samepage}
+记 $q_4=0$ 时按式\eqref{eq:mp-quota-device-workload}计算的 GPU 和 NPU 负载分别为 $G_0$ 和 $N_0$。当第四类配额为 $q_4$ 时，两者分别为 $G_0-q_4\tau_{4,G}(f_G)$ 和 $N_0+q_4\tau_{4,N}(f_N)$。前者不超过 $B$ 给出 $q_4$ 的下限，后者不超过 $B$ 给出其上限。结合式\eqref{eq:mp-deadline-quota-bounds}并取整，得到
+\begin{equation}
+  \begin{aligned}
+    q_{\mathrm{lo}}&=\max\left\{q_4^{\min},\left\lceil\frac{G_0-B}{\tau_{4,G}(f_G)}\right\rceil\right\},\\
+    q_{\mathrm{hi}}&=\min\left\{q_4^{\max},\left\lfloor\frac{B-N_0}{\tau_{4,N}(f_N)}\right\rfloor\right\}.
+  \end{aligned}
+  \label{eq:mp-four-quota-range}
+\end{equation}
+\end{samepage}
+
+若 $q_{\mathrm{lo}}>q_{\mathrm{hi}}$，则当前前三类配额下没有满足筛选条件的第四类配额。否则，逐一考察 $q_{\mathrm{lo}}$ 至 $q_{\mathrm{hi}}$ 的全部整数，按上述两项指标更新保留的配额。该区间覆盖了满足筛选条件的所有取值，只有入选的配额参与后续的局部调度配置构造。
+
+\subsection{局部调度配置构造}
+\label{subsec:mp-capacity-constrained-scene-candidates}
+
+分类配额确定了各类请求在两个加速器上的分配数量。对于每个代表性配额，先通过交织分配确定各请求的执行设备，再检验局部时序，并按参考系统能耗为各场景选取候选调度配置。
+
+\textbf{（1）基于配额的交织分配}\quad 为避免同类请求集中在一个加速器上排队，按配额比例从同类请求的释放序列中尽量均匀地选取分配至 NPU 的请求。
+
+以第 $k$ 类任务为例，设 $n_k>0$，按释放顺序将请求编号为 $0,\ldots,n_k-1$。每读入一个请求，累计值增加 $q_k/n_k$。若其整数部分随之增加，则将当前请求分配至 NPU，否则分配至 GPU。引入整数相位 $\phi_k\in[0,n_k-1]$，将累计值的初值设为 $\phi_k/n_k$，即可调整分配位置。记 $b_{k,j}$ 为编号 $j$ 的请求是否分配至 NPU 的指示量，$u_{k,j}$ 为其执行设备，则有
+\begin{equation}
+  \begin{aligned}
+  b_{k,j}&=\left\lfloor\frac{(j+1)q_k+\phi_k}{n_k}\right\rfloor-\left\lfloor\frac{jq_k+\phi_k}{n_k}\right\rfloor,\\
+  u_{k,j}&=\begin{cases}N,&b_{k,j}=1,\\G,&b_{k,j}=0.\end{cases}
+  \end{aligned}
+  \label{eq:mp-quota-interleaved-assignment}
+\end{equation}
+
+对式\eqref{eq:mp-quota-interleaved-assignment}求和时，中间的取整项两两抵消，故 $\sum_{j=0}^{n_k-1}b_{k,j}=q_k$。对任意一段连续的同类请求，两端舍去的小数部分均在 $[0,1)$ 内，故实际分配至 NPU 的请求数与按比例计算的数量相差不足 1。
+
+例如，当 $n_k=8$、$q_k=3$ 时，取零相位 $\phi_k=0$，分配至 NPU 的请求编号为 $2$、$5$、$7$。改取半相位 $\phi_k=\lfloor n_k/2\rfloor=4$ 后，编号变为 $1$、$3$、$6$。各类任务全取零相位或全取半相位构成两种组合。从零相位或半相位开始，按类别编号交替取值，得到另外两种组合。
+
+\textbf{（2）局部时序检验与配置保留}\quad 频率组合、分类配额和交织相位共同确定了局部调度配置。由于主推理时长和资源冲突仍可能导致请求超期，还需检验局部执行时序。
+
+算法先按式\eqref{eq:mp-template-main-time-window}逐一检查请求在所选加速器上的主推理时长，再按释放顺序构造模板内的执行时序。局部检验以两个加速器各自的最低频率为入口频率，并在模板末尾预留收尾时段。设加速器 $u$ 上已安排的最后一个请求在 $t_u^{\mathrm{free}}$ 完成主推理，运行频率为 $f_u^{\mathrm{last}}$。下一个请求须等到预处理和必要的频率切换均已完成，因此先将其主推理开始时刻取为
+\begin{equation}
+  \widetilde s_i=\max\{\widetilde a_i,t_u^{\mathrm{free}}+t_{\mathrm{sw}}(f_u^{\mathrm{last}},f_u)\}.
+  \label{eq:mp-local-inference-start}
+\end{equation}
+
+主推理结束后，请求须立即占用共享的后处理资源。若该时段与已安排的后处理时段重叠，则每次将主推理开始时刻顺延 $\Delta t$，直至消除冲突。若有请求无法按期完成，则舍弃该配置。
+
+得到局部执行时序后，除主推理的参考增量能耗外，还可计入加速器空闲、频率切换、CPU 预处理和后处理及其他固定功耗对应的能耗。为避免逐一求解温度轨迹，先在功耗参考温度下比较各配置的系统能耗。记通过局部时序检验的方案为 $\widetilde{\boldsymbol x}$，其参考系统能耗为
+\begin{equation}
+  \widetilde E_{\mathrm{sys}}^{\mathrm{ref}}(\widetilde{\boldsymbol x})=\int_0^{T_{\mathrm{tpl}}+T_{\mathrm{tail}}}\left[\boldsymbol 1^{\mathsf T}\boldsymbol p^{\mathrm{ref}}(t;\widetilde{\boldsymbol x})+P_{\mathrm{ext}}\right]\,\mathrm dt.
+  \label{eq:mp-local-reference-system-energy}
+\end{equation}
+
+对每种频率组合，按参考系统能耗从低到高保留至多 $R_C$ 个局部调度配置。对于四类任务，先按模板内实际请求的频率序列去重，再按上述规则保留配置。每个配置的分配方式在场景内的各个模板中重复使用。
+
+将各频率组合下保留的配置汇集为场景 $s$ 的候选集合 $\mathcal M_s$。当任务流包含三个及以上场景时，组合搜索前还需在各场景内分别去重。若两个配置的频率组合、分类配额以及按请求释放顺序排列的执行设备与频率序列均相同，则只保留一个。
+
+\subsection{跨场景组合搜索}
+\label{subsec:mp-cross-scene-combination-search}
+
+场景切换时，资源占用、加速器频率和热状态会影响下一场景的调度。因此，需联合搜索各场景的候选配置，并对组合方案进行整体评价。
+
+\begin{samepage}
+从每个 $\mathcal M_s$ 中选取一个配置 $\eta_s$，可得到跨场景组合 $\boldsymbol\eta=(\eta_1,\ldots,\eta_S)$。若对全部 $\prod_{s=1}^{S}|\mathcal M_s|$ 个组合逐一构造完整时序并计算温度轨迹，求解开销将随场景数迅速增加。算法先利用场景平均功耗预测能耗，据此确定组合的考察次序，再依次构造完整时序，从中选取初始调度方案。
+\end{samepage}
+
+组合的生成方式取决于场景数 $S$ 和不同任务需求向量的数量 $D=|\{\bm{\lambda}_s:s=1,\ldots,S\}|$。当 $S=2$ 时，直接将两个场景的局部调度配置逐一配对。对于三个及以上场景，若各场景的需求全部相同或互不相同，即 $D=1$ 或 $D=S$，则搜索局部调度配置的组合，逐场景传递热状态。若需求既有变化又有重复，即 $1<D<S$，则先归并设备映射相同的配置，再搜索不同的映射组合，使重复出现的场景既可独立选择映射，也可联合选择。
+
+\textbf{（1）场景近似能耗评价}\quad 式\eqref{eq:mp-local-reference-system-energy}用于比较同一模板内的配置，尚未考虑场景入口温度对能耗的影响。为在构造完整时序之前估计这一影响，本文建立场景平均功耗模型，按各类请求占用加速器的时间比例计算平均功耗参数，再利用电热耦合模型预测场景结束时的温度和累计能耗。
+
+对一个局部任务模板，令 $n_{k,G}=n_k-q_k$、$n_{k,N}=q_k$。第 $k$ 类请求在加速器 $u$ 上的时间占用比例为 $\rho_{k,u}=n_{k,u}\tau_{k,u}(f_u)/T_{\mathrm{tpl}}$。以空闲状态为基准，按该比例计入各类请求执行时的功耗变化，由表\ref{tab:mp-accelerator-power-states}得到加速器的平均参考功耗和平均温度相关功耗系数
+\begin{equation}
+  \begin{aligned}
+  \bar P_u^{\mathrm{ref}}&=P_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^K\rho_{k,u}\Delta P_{k,u}(f_u),\\
+  \bar\beta_u&=\beta_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^K\rho_{k,u}[\beta_{k,u}^{\mathrm{act}}(f_u)-\beta_u^{\mathrm{idle}}(f_u)].
+  \end{aligned}
+  \label{eq:mp-scene-average-accelerator-power}
+\end{equation}
+
+每个请求均需经过一次预处理和一次后处理，故 CPU 的平均参考功耗为
+\begin{equation}
+  \bar P_C^{\mathrm{ref}}=P_C^0+\frac{\sum_{k=1}^Kn_k}{T_{\mathrm{tpl}}}(\Delta P_{\mathrm{pre}}\delta_{\mathrm{pre}}+\Delta P_{\mathrm{post}}\delta_{\mathrm{post}}).
+  \label{eq:mp-scene-average-cpu-power}
+\end{equation}
+
+其余功耗参数和温度相关功耗系数沿用第\ref{subsec:mp-power-model}节的设定。将上述平均功耗参数代入式\eqref{eq:mp-augmented-thermal-energy}，得到配置 $\eta_s$ 在场景持续时间 $T_{\mathrm{sc}}$ 内的近似状态转移矩阵
+\begin{equation}
+  \boldsymbol\Phi_s(\eta_s)=\exp\left(\bar{\boldsymbol M}_s(\eta_s)T_{\mathrm{sc}}\right).
+  \label{eq:mp-scene-average-transition}
+\end{equation}
+
+其中，$\bar{\boldsymbol M}_s$ 为采用平均功耗参数构造的增广状态矩阵。该模型保留了温度与功耗的耦合关系，但未计入频率切换、跨场景请求的实际执行时序及收尾时段的影响。因此，组合的预测能耗仅用于安排搜索次序，完整调度方案的系统总能耗仍按实际时序计算。
+
+\begin{samepage}
+\textbf{（2）局部调度配置组合搜索}\quad 对给定的配置组合，前一场景结束时的温度决定了后一场景的入口热状态。以任务流的初始增广状态 $\boldsymbol z_0$ 为起点，将累计能耗初值置为零，按场景顺序依次计算
+\begin{equation}
+  \boldsymbol z_s=\boldsymbol\Phi_s(\eta_s)\boldsymbol z_{s-1},\qquad s=1,\ldots,S.
+  \label{eq:mp-scene-augmented-state-propagation}
+\end{equation}
+\end{samepage}
+
+记 $\boldsymbol e_E$ 为选取累计能耗分量的单位向量，则组合预测能耗为
+\begin{equation}
+  \widehat E(\boldsymbol\eta)=\boldsymbol e_E^{\mathsf T}\boldsymbol z_S.
+  \label{eq:mp-continuous-combination-forecast}
+\end{equation}
+
+只有两个场景时，按式\eqref{eq:mp-continuous-combination-forecast}计算各对配置的预测能耗并升序排列即可。场景较多时，算法先确定前几个场景的配置，再向后逐场景扩展。当前累计能耗较低的部分组合，可能因末端温度较高而增加后续场景的能耗。因此，确定扩展次序时还须考虑末端热状态对后续能耗的影响。
+
+按第\ref{subsec:ch02-combination-search}节的方法建立优先队列。完整组合以预测能耗为评价值，部分组合以扩展至全部场景后的预测能耗下界为评价值。初始时将空组合和状态 $\boldsymbol z_0$ 加入队列。每次取出评价值最小的组合，若已包含全部场景，则输出该组合。否则，分别选取下一场景的各个候选配置进行扩展，按式\eqref{eq:mp-scene-augmented-state-propagation}计算新组合的末端状态，并将新组合加入队列。
+
+计算下界时，设部分组合 $p=(\eta_1,\ldots,\eta_r)$ 已确定前 $r$ 个场景的配置，末端状态为 $\boldsymbol z_r(p)$。由该状态出发，计算第 $r+1$ 个场景各配置对应的结束状态。对热状态的各分量和累计能耗分别取最小值，再以所得向量为起点对后续场景重复这一过程，得到
+\begin{equation}
+  \begin{aligned}
+  \underline{\boldsymbol z}_r(p)&=\boldsymbol z_r(p),\\
+  \underline{\boldsymbol z}_s(p)&=
+     \min_{\eta\in\mathcal M_s}
+       \left\{\boldsymbol\Phi_s(\eta)\underline{\boldsymbol z}_{s-1}(p)\right\},
+       \qquad s=r+1,\ldots,S.
+  \end{aligned}
+  \label{eq:mp-combination-state-lower-bound}
+\end{equation}
+
+式中，最小值按分量求取，增广状态中的常数分量始终为 1。使某一热节点温度最低的配置未必使累计能耗最低，因而所得向量未必对应实际的配置组合。算法仅用该向量计算入队时的评价值，扩展时仍从 $\boldsymbol z_r(p)$ 出发。
+
+上述下界的成立依赖于状态转移的保序性。对同一场景配置，考虑两个不同的入口状态。将二者对应的式\eqref{eq:mp-augmented-thermal-energy}相减，常数项相互抵消。记热状态之差和累计能耗之差组成的向量为 $\boldsymbol y$，则有 $\dot{\boldsymbol y}=\boldsymbol A_{\Delta,s}\boldsymbol y$。由于节点间的传热系数和温度相关功耗系数均非负，$\boldsymbol A_{\Delta,s}$ 的非对角元素均非负，即 $\boldsymbol A_{\Delta,s}$ 为 Metzler 矩阵。
+
+\begin{samepage}
+取足够大的 $c\geq 0$，使 $\boldsymbol A_{\Delta,s}+c\boldsymbol I$ 的所有元素均非负。该矩阵的各次幂也逐元素非负，故由矩阵指数的级数展开可得
+\[
+  \exp(\boldsymbol A_{\Delta,s} t)=e^{-ct}\exp\!\bigl((\boldsymbol A_{\Delta,s}+c\boldsymbol I)t\bigr)
+  \geq \boldsymbol 0,\qquad t\geq 0,
+\]
+其中不等式按元素成立。因此，若入口处 $\boldsymbol y\geq\boldsymbol 0$，则经过该场景后仍有 $\boldsymbol y\geq\boldsymbol 0$。
+\end{samepage}
+
+对任一以 $p$ 为前缀的完整组合 $\boldsymbol\eta$，第 $r$ 个场景的末端状态满足 $\boldsymbol z_r=\underline{\boldsymbol z}_r(p)$。假设第 $s-1$ 个场景结束时有 $\underline{\boldsymbol z}_{s-1}(p)\leq\boldsymbol z_{s-1}$，先按式\eqref{eq:mp-combination-state-lower-bound}对各配置的结束状态逐分量取最小值，再利用同一配置下状态转移的保序性，依次得到
+\[
+  \underline{\boldsymbol z}_s(p)
+  \leq \boldsymbol\Phi_s(\eta_s)\underline{\boldsymbol z}_{s-1}(p)
+  \leq \boldsymbol\Phi_s(\eta_s)\boldsymbol z_{s-1}
+  =\boldsymbol z_s .
+\]
+递推至最后一个场景，取累计能耗分量，即得部分组合 $p$ 所对应的预测能耗下界
+\begin{equation}
+  \underline E(p)=\boldsymbol e_E^{\mathsf T}\underline{\boldsymbol z}_S(p)
+  \leq \widehat E(\boldsymbol\eta).
+  \label{eq:mp-combination-energy-lower-bound}
+\end{equation}
+
+对于任一尚未输出的完整组合，队列中总有该组合本身或它的某个前缀。由式\eqref{eq:mp-combination-energy-lower-bound}可知，该队列项的评价值不超过这个完整组合的预测能耗。因此，若队首为完整组合，其预测能耗不高于其余尚未输出的组合。在给定候选集合和场景平均功耗模型下，采用精确算术即可按预测能耗非降顺序生成完整组合。这一顺序不能保证实际时序下的系统总能耗也按相同次序排列。
+
+对直接配对和优先队列生成的完整组合，每取出一个组合即计一次候选检查。按完整任务流中各请求的执行设备与频率序列去重后，从加速器的实际初始频率出发，沿用第\ref{subsec:mp-capacity-constrained-scene-candidates}节的方法跨场景连续安排请求，保留至多 $N_{\mathrm{pool}}$ 个时序可行方案。为使后续优化能够考察更多不同的设备映射，先按搜索次序选取每种映射首次出现的方案。若仍有剩余名额，再按原次序补入相同映射下的其他频率方案，共选取至多 $N_{\mathrm{init}}$ 个初始调度方案。
+
+\textbf{（3）设备映射组合搜索}\quad 为减少因频率组合不同而产生的重复考察，本文在各场景内为每种设备映射选取一个代表配置。各场景统一以任务流初始状态 $\boldsymbol z_0$ 为入口状态计算局部预测能耗，并以各场景局部预测能耗之和评价完整组合，即
+\begin{align}
+  \widehat E_s^{\mathrm{loc}}(\eta)&=\boldsymbol e_E^{\mathsf T}\boldsymbol\Phi_s(\eta)\boldsymbol z_0, \label{eq:mp-local-scene-energy-forecast} \\
+  \widehat E^{\mathrm{map}}(\boldsymbol\eta)&=\sum_{s=1}^S\widehat E_s^{\mathrm{loc}}(\eta_s). \label{eq:mp-mapping-combination-forecast}
+\end{align}
+
+式\eqref{eq:mp-local-scene-energy-forecast}忽略了场景间的热状态传递。在各场景内，按请求释放顺序记录各配置的执行设备序列 $\boldsymbol m_s(\eta)$，序列相同的配置中仅保留局部预测能耗最低者。将这些代表配置按局部预测能耗升序排列后，采用第\ref{subsec:ch02-combination-search}节的方法，按式\eqref{eq:mp-mapping-combination-forecast}的评价值依次生成组合。
+
+对于重复出现的任务需求，算法同时考虑独立选择和联合选择。以需求序列 A、B、A 为例，独立选择允许前后两个 A 采用不同的设备映射。若两个 A 的代表配置列表及对应的执行设备序列完全相同，还可以让它们共用一个映射代表。此时只需为 A 和 B 各选一个代表，A 的局部预测能耗计入两次。一般地，联合选择将满足上述条件的场景归为一组，按组内场景数对所选代表的局部预测能耗加权。
+
+两种选择方式分别维护一个优先队列。从独立选择开始，交替取出两路候选，将联合选择的结果展开至原场景序列，跳过已经出现的组合。每个新组合计一次候选检查，并据此构造完整时序，按取得次序保留至多 $N_{\mathrm{init}}$ 个时序可行且设备映射不同的初始方案。若没有可联合选择的场景组，则仅采用独立选择。两路候选各自按评价值非降顺序生成，交替取出后的合并序列未必有序。
+
+上述搜索均受候选检查上限 $N_{\mathrm{chk}}$ 和搜索时间限制。局部调度配置组合搜索在序列去重前计数，设备映射组合搜索在两路候选去重后计数。选出初始方案后，按第\ref{subsec:mp-schedule-evaluation}节的方法逐一进行完整电热评价，得到各方案的系统总能耗、温度轨迹和连续温度检验结果。
+
+\subsection{基于节能潜力的待优化方案筛选}
+\label{subsec:mp-energy-potential-mapping-selection}
+
+在统一频率下，系统总能耗较低的初始方案未必能为频率调整留出充足的时间。例如，若同一加速器上相邻请求之间的空闲时间很短，降低其中一个请求的频率就可能使后续请求错过截止时间。另一个初始方案的能耗虽稍高，却可能为多个请求留出调整频率的时间。若只按当前能耗筛选，就可能舍弃优化后能耗更低的方案。
+
+考虑到逐一优化所有初始方案的开销较大，本文先估计各请求可用于调整频率的时间，再据此估计改变频率可能减少的能耗。将各请求的估计值相加，得到初始方案的节能潜力，结合当前系统总能耗筛选待优化方案。
+
+从请求完成后处理到截止时刻，同一加速器还可能需要执行其他请求。为估计其中可供当前请求利用的时间，先按释放场景统计设备负载。对初始方案 $\boldsymbol x$，将场景 $s$ 内释放且分配至加速器 $u$ 的各请求主推理时长之和除以场景持续时间，得到设备执行需求比例
+\begin{equation}
+  \rho_{s,u}(\boldsymbol x)=\frac{1}{T_{\mathrm{sc}}}\sum_{\substack{i:J_i\in\mathcal J_s\\u_i=u}}(c_i-s_i).
+  \label{eq:mp-release-scene-workload-ratio}
+\end{equation}
+
+设备执行需求比例越高，单个请求可利用的时间余量通常越小。由于请求可能跨场景执行，该比例可能超过 1。为此，用 $\max\{0,1-\rho_{s,u_i}(\boldsymbol x)\}$ 折减剩余时间，再加上当前主推理时长，估计可用于主推理和频率切换的时长
+\begin{equation}
+  \widehat w_i=(c_i-s_i)+\max\{0,1-\rho_{s,u_i}(\boldsymbol x)\}\max\{0,d_i-c_i-\delta_{\mathrm{post}}\},\qquad J_i\in\mathcal J_s.
+  \label{eq:mp-estimated-inference-time-budget}
+\end{equation}
+
+保持请求 $i$ 的执行设备不变，以当前频率 $f_i$ 为切换起点。若切换至频率 $f$ 所需的时间与该频率下的主推理时长之和不超过 $\widehat w_i$，则将 $f$ 纳入估计节能潜力时考察的频率集合
+\begin{equation}
+  \mathcal F_i^{\mathrm{opt}}=\{f\in\mathcal F_{u_i}:\tau_{k_i,u_i}(f)+t_{\mathrm{sw}}(f_i,f)\leq\widehat w_i\}.
+  \label{eq:mp-potential-frequency-set}
+\end{equation}
+
+调频后的温度轨迹尚未确定，因此采用加速器的初始温度 $T_{u_i}(0)$ 估计主推理相对于同频率空闲状态的增量能耗
+\begin{equation}
+  \widehat e_i(f)=\left\{\Delta P_{k_i,u_i}(f)+[\beta_{k_i,u_i}^{\mathrm{act}}(f)-\beta_{u_i}^{\mathrm{idle}}(f)][T_{u_i}(0)-T_{\mathrm{ref}}]\right\}\tau_{k_i,u_i}(f).
+  \label{eq:mp-estimated-incremental-energy}
+\end{equation}
+
+在各备选频率的估计能耗中计入切换增量能耗，再将其中的最小值与当前频率下的估计能耗相比较。对所有请求的预计节能量求和，得到
+\begin{equation}
+  \widehat G(\boldsymbol x)=\sum_{i=1}^n\left[\widehat e_i(f_i)-\min_{f\in\mathcal F_i^{\mathrm{opt}}}\{\widehat e_i(f)+\Delta P_{\mathrm{sw}}t_{\mathrm{sw}}(f_i,f)\}\right].
+  \label{eq:mp-estimated-energy-saving-potential}
+\end{equation}
+
+当前频率 $f_i$ 始终满足式\eqref{eq:mp-potential-frequency-set}且无需切换，故各请求的预计节能量均非负。从可行初始方案的系统总能耗中扣除预计节能量，得到筛选评价值
+\begin{equation}
+  \Psi(\boldsymbol x)=E_{\mathrm{sys}}(\boldsymbol x)-\widehat G(\boldsymbol x).
+  \label{eq:mp-mapping-optimization-priority}
+\end{equation}
+
+将可行的初始方案按 $\Psi(\boldsymbol x)$ 升序排列，每种设备映射只选取排序最靠前的方案，至多选出 $N_{\mathrm{opt}}$ 个不同映射。上述节能潜力估计尚未考虑各请求对时间余量的竞争及频率与时序调整后的温度变化，因此 $\Psi(\boldsymbol x)$ 仅用于筛选排序，实际节能量需通过优化后的完整电热评价确定。
+
+若入口热历史有效，但时序可行的初始方案均未通过连续温度检验，则优先优化采样峰温较低的方案，以寻找可行解。采样峰温相同时优先选择系统总能耗较低者，仍保留至多 $N_{\mathrm{opt}}$ 个不同映射。若没有时序可行的初始方案，则跳过第二阶段。
+
+\subsection{基于动态规划的频率与时序优化}
+\label{subsec:mp-thermal-aware-dp}
+
+固定设备映射和设备内执行顺序后，解除统一频率限制。由于两个加速器共用后处理资源，每次固定一个加速器的执行时序，利用动态规划优化另一个加速器上各请求的频率与执行时刻。
+
+\begin{samepage}在同一加速器上，前一请求的主推理完成时刻和运行频率限制了后一请求的开始时刻。本文以这两个量为状态，通过递推与回溯确定各请求的频率与执行时刻。\par\end{samepage}
+
+两条路径到达同一状态时，此前的功耗差异仍可能导致温度不同。为避免将各节点温度纳入状态，本文依据初始方案的温度轨迹估算能耗。此时，两条路径的后续可行选择及其近似代价相同，只需保留累计近似能耗较低的路径。
+
+\textbf{（1）动态规划状态及可行转移}\quad 设加速器 $u$ 上的请求依次为 $i_1,\ldots,i_{n_u}$。以序号 $j$ 为阶段，以主推理完成时刻 $t$ 和频率 $f$ 为状态。记 $F_j(t,f)$ 为到达该状态时从窗口起点至 $t$ 的最小近似设备能耗。请求须在预处理完成后开始主推理，且后处理完成时刻不得晚于截止时刻和窗口终点。因此，$t$ 的下界和上界分别为
+\begin{equation}
+  \begin{aligned}
+  \ell_j&=a_{i_j}+\min_{f\in\mathcal F_u}\tau_{k_{i_j},u}(f),\\
+  h_j&=\min\{d_{i_j},H\}-\delta_{\mathrm{post}}.
+  \end{aligned}
+  \label{eq:mp-dp-completion-time-range}
+\end{equation}
+
+对区间 $[\ell_j,h_j]$ 内的离散时刻 $t$ 和频率 $f\in\mathcal F_u$，主推理开始时刻 $s=t-\tau_{k_{i_j},u}(f)$ 须满足 $s\geq a_{i_j}$。主推理结束后立即进行后处理。记另一个加速器上各请求的主推理完成时刻集合为 $\mathcal T_{\mathrm{other}}$，则后处理互斥要求
+\begin{equation}
+  |t-c|\geq\delta_{\mathrm{post}},\qquad \forall c\in\mathcal T_{\mathrm{other}}.
+  \label{eq:mp-dp-other-device-postprocess}
+\end{equation}
+
+若前一请求以频率 $f'$ 在时刻 $t'$ 完成主推理，还需留出频率切换时间，即
+\begin{equation}
+  t'+t_{\mathrm{sw}}(f',f)\leq s.
+  \label{eq:mp-dp-same-device-transition-condition}
+\end{equation}
+
+主推理时长均不小于后处理时长，故同一加速器上的请求之间不会发生后处理冲突。不可达状态的代价取正无穷。
+
+\textbf{（2）固定温度轨迹下的能耗代价}\quad 如图\ref{fig:mp-dp-transition-timing}所示，在两次主推理之间的区间 $[t',s)$ 内，按原频率 $f'$ 计入空闲基准能耗。若需调频，则在切换时段内另计切换增量能耗。区间 $[s,t)$ 对应当前请求以频率 $f$ 执行主推理的能耗。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.96\linewidth]{assets/ch03/ch03_dp_transition_timing.pdf}
+  \bicaption{动态规划中相邻请求的时序与能耗组成}{Timing and energy components of consecutive requests in dynamic programming}
+  \label{fig:mp-dp-transition-timing}
+\end{figure}
+
+\begin{samepage}
+对初始方案中各功耗事件时刻的加速器温度与 $T_{\mathrm{ref}}$ 之差进行分段线性插值，得到参考温差轨迹 $\vartheta_u(t)$。为避免在状态转移时对同一时段反复积分，定义累计温差积分为
+\begin{equation}
+  I_u(t)=\int_0^t\vartheta_u(\xi)\,\mathrm d\xi.
+  \label{eq:mp-dp-temperature-integral}
+\end{equation}
+\end{samepage}
+
+任意区间的温差积分可由两端时刻的累计积分之差得到。取 $I_u(0)=0$，在时间网格 $t_m=m\Delta t$ 上按梯形积分公式递推，有
+\begin{equation}
+  I_u(t_{m+1})=I_u(t_m)+\frac{\Delta t}{2}[\vartheta_u(t_m)+\vartheta_u(t_{m+1})].
+  \label{eq:mp-dp-temperature-trapezoid}
+\end{equation}
+
+若加速器 $u$ 从窗口起点至时刻 $t$ 始终以频率 $f$ 空闲，则其近似累计能耗为
+\begin{equation}
+  A_u(t,f)=P_u^{\mathrm{idle}}(f)t+\beta_u^{\mathrm{idle}}(f)I_u(t).
+  \label{eq:mp-dp-idle-energy}
+\end{equation}
+
+由此，区间 $[t',s)$ 的空闲基准能耗为 $A_u(s,f')-A_u(t',f')$，切换增量能耗为 $\Delta P_{\mathrm{sw}}t_{\mathrm{sw}}(f',f)$。对请求 $i$，将主推理时长与区间 $[s,t)$ 的温差积分分别代入参考功耗项和温度相关功耗项，得到主推理的近似能耗
+\begin{equation}
+  \begin{aligned}
+  C_i(t,f)={}&[P_u^{\mathrm{idle}}(f)+\Delta P_{k_i,u}(f)]\tau_{k_i,u}(f)\\
+  &+\beta_{k_i,u}^{\mathrm{act}}(f)[I_u(t)-I_u(s)].
+  \end{aligned}
+  \label{eq:mp-dp-active-energy}
+\end{equation}
+
+\textbf{（3）状态递推与求解}\quad 给定状态 $(t,f)$，请求 $i_j$ 执行主推理的近似能耗已确定。对满足式\eqref{eq:mp-dp-same-device-transition-condition}的前序状态，比较累计近似能耗与空闲基准能耗、切换增量能耗之和，得到
+\begin{equation}
+  \begin{aligned}
+  F_j(t,f)=C_{i_j}(t,f)+\min_{\substack{f'\in\mathcal F_u,\ t'\\t'+t_{\mathrm{sw}}(f',f)\leq s}}\big\{&F_{j-1}(t',f')+A_u(s,f')-A_u(t',f')\\
+  &+\Delta P_{\mathrm{sw}}t_{\mathrm{sw}}(f',f)\big\}.
+  \end{aligned}
+  \label{eq:mp-dp-energy-recurrence}
+\end{equation}
+
+其中，$t'$ 为前一请求的主推理完成时刻。令虚拟初始状态 $F_0(0,f_u^{(0)})=0$，其余初始状态不可达。首个请求由该状态转移，因而计入了初始频率下的空闲能耗和必要的切换增量能耗。
+
+若直接按式\eqref{eq:mp-dp-energy-recurrence}求解，每个当前状态都需重新比较前一请求的多个可选主推理完成时刻。固定前一频率 $f'$ 后，这些时刻均满足 $t'\leq s-t_{\mathrm{sw}}(f',f)$，且只有 $F_{j-1}(t',f')-A_u(t',f')$ 随 $t'$ 改变。不同当前状态可以共用前序状态的比较结果。对每个 $f'$，按时间递增顺序扫描一次前序状态，记录截至各时刻 $b$ 的前缀最小值
+\begin{equation}
+  V_{j-1}(b,f')=\min_{t'\leq b}\{F_{j-1}(t',f')-A_u(t',f')\}.
+  \label{eq:mp-dp-prefix-minimum}
+\end{equation}
+
+若截至 $b$ 没有可达状态，则取正无穷。令 $b=s-t_{\mathrm{sw}}(f',f)$，递推式可写为
+\begin{equation}
+  \begin{aligned}
+  F_j(t,f)=C_{i_j}(t,f)+\min_{f'\in\mathcal F_u}\big\{&V_{j-1}(s-t_{\mathrm{sw}}(f',f),f')\\
+  &+A_u(s,f')+\Delta P_{\mathrm{sw}}t_{\mathrm{sw}}(f',f)\big\}.
+  \end{aligned}
+  \label{eq:mp-dp-prefix-recurrence}
+\end{equation}
+
+这样，每个当前状态只需比较前一请求各档频率对应的最小代价，原递推中的可行转移均得到保留。最后一个请求完成主推理后，加速器以该请求的运行频率保持空闲直至窗口结束。计入这段空闲能耗，得到整个窗口内的最小近似设备能耗
+\begin{equation}
+  \min_{t,f}\{F_{n_u}(t,f)+A_u(H,f)-A_u(t,f)\}.
+  \label{eq:mp-dp-terminal-energy}
+\end{equation}
+
+记录每次取得最小值的前序状态，从终止代价最小的状态回溯，即可恢复各请求的频率和时序。所得最优性限于参考温度轨迹、设备映射、设备内执行顺序及另一加速器的执行时序均已固定的离散子问题。
+
+\textbf{（4）两个加速器的依次优化}\quad 先固定 NPU 的执行时序，优化 GPU 上各请求的运行频率与执行时刻。由调整后的 GPU 主推理完成时刻更新共享后处理资源的占用时段，再固定 GPU 的新时序，对 NPU 求解一次。若某个加速器未分配到请求，则跳过该加速器。两次求解均采用同一初始方案的参考温度轨迹。优化完成后，按第\ref{subsec:mp-schedule-evaluation}节重新进行时序检验和完整电热评价，并检验连续温度约束。
+
+\subsection{完整求解流程与复杂度分析}
+\label{subsec:mp-feasibility-and-complexity}
+
+\textbf{（1）完整求解流程}\quad MixedPrefix 的完整求解流程如算法\ref{alg:mp-overall}所示。记第一阶段获得的时序可行初始方案集合为 $\mathcal X_{\mathrm{init}}$，第二阶段筛选出的待优化方案按筛选次序组成列表 $\mathcal L_{\mathrm{opt}}$。
+
+两个阶段中通过时序和连续温度检验的方案构成集合 $\mathcal X_{\mathrm{safe}}$。相同方案的电热评价结果可直接复用。若 $\mathcal X_{\mathrm{safe}}\ne\varnothing$，则最终调度方案为
+\begin{equation}
+  \boldsymbol x^{\mathrm{out}}\in\arg\min_{\boldsymbol x\in\mathcal X_{\mathrm{safe}}}E_{\mathrm{sys}}(\boldsymbol x).
+  \label{eq:mp-best-certified-solution}
+\end{equation}
+
+式\eqref{eq:mp-best-certified-solution}的选择范围限于两个阶段已找到的可行方案。由于可行的初始方案直接参与最终比较，只要第一阶段已获得可行方案，最终能耗就不会高于其中的最低值。若未获得可行方案，则报告相应的求解状态。
+
+\newfloat{algorithm}{tbp}{loa}[chapter]
+\floatstyle{plaintop}\restylefloat{algorithm}\floatstyle{plain}
+\floatname{algorithm}{算法}
+\renewcommand{\thealgorithm}{\arabic{chapter}-\arabic{algorithm}}
+\captionsetup[algorithm]{labelsep=space}
+
+\begin{algorithm}[H]
+  \caption{热感知多场景联合调度算法 MixedPrefix}
+  \label{alg:mp-overall}
+  \centering\wuhao
+  \begin{minipage}{.97\linewidth}
+    \setlength{\baselineskip}{13.8pt}
+    \renewcommand{\algorithmicrequire}{\textbf{输入：}}
+    \renewcommand{\algorithmicensure}{\textbf{输出：}}
+    \algrenewcommand\alglinenumber[1]{\normalfont #1}
+    \hrule height .8pt
+    \smallskip
+    \begin{algorithmic}
+      \Require 请求释放序列、平台参数、初始运行状态、温度上限 $T_{\max}$ 及搜索控制参数
+      \Ensure 已找到的可行方案中系统总能耗最低者 $\boldsymbol x^{\mathrm{out}}$，或相应求解状态
+    \end{algorithmic}
+    \smallskip
+    \hrule height .45pt
+    \smallskip
+    \begin{algorithmic}[1]
+      \State 若入口热历史无效，则返回相应输入状态
+      \State 对两类任务检验容量松弛，若不可行且有整数加权容量不足的证据，则返回已证不可行
+      \For{各场景 $s$}
+        \State 遍历频率组合，按截止时间与负载限制筛选分类配额
+        \State 交织分配并检验局部时序，四类任务先按请求的频率序列去重
+        \State 对每种频率组合，按参考系统能耗保留至多 $R_C$ 个配置，组成 $\mathcal M_s$
+        \State 若 $S\geq 3$，则按频率组合、分类配额及请求的执行设备与频率序列对 $\mathcal M_s$ 去重
+      \EndFor
+      \State $D\gets |\{\bm{\lambda}_s:s=1,\ldots,S\}|$
+      \If{$S=2$}
+        \State 逐一配对，按连续传递热状态得到的预测能耗排序
+      \ElsIf{$1<D<S$}
+        \State 归并相同设备映射，交替生成独立选择与联合选择的组合并去重
+      \Else
+        \State 从各前缀的末端状态递推下界，用优先队列按预测能耗生成组合
+      \EndIf
+      \State 检查至多 $N_{\mathrm{chk}}$ 个组合，构造完整时序，选取至多 $N_{\mathrm{init}}$ 个时序可行方案组成 $\mathcal X_{\mathrm{init}}$
+      \State 按第\ref{subsec:mp-schedule-evaluation}节评价 $\mathcal X_{\mathrm{init}}$ 中的方案，$\mathcal X_{\mathrm{safe}}\gets$ 通过连续温度检验的初始方案集合
+      \If{$\mathcal X_{\mathrm{safe}}\ne\varnothing$}
+        \State $\mathcal L_{\mathrm{opt}}\gets$ 从 $\mathcal X_{\mathrm{safe}}$ 中按 $\Psi(\boldsymbol x)$ 升序选取设备映射不同的方案
+      \ElsIf{$\mathcal X_{\mathrm{init}}\ne\varnothing$}
+        \State $\mathcal L_{\mathrm{opt}}\gets$ 从已评价方案中按采样峰温、系统总能耗升序选取设备映射不同的方案
+      \Else
+        \State $\mathcal L_{\mathrm{opt}}\gets\varnothing$
+      \EndIf
+      \For{$\boldsymbol x\in\mathcal L_{\mathrm{opt}}$（按筛选次序，至多 $N_{\mathrm{opt}}$ 项）}
+        \State 若搜索时间或不同方案的完整电热评价次数已达上限，则退出循环
+        \State 固定设备映射和设备内执行顺序，依次优化 GPU 和 NPU 的频率与时序，得到 $\boldsymbol x'$
+        \State 若 $\boldsymbol x'$ 通过第\ref{subsec:mp-schedule-evaluation}节的时序与连续温度检验，则 $\mathcal X_{\mathrm{safe}}\gets\mathcal X_{\mathrm{safe}}\cup\{\boldsymbol x'\}$
+      \EndFor
+      \If{$\mathcal X_{\mathrm{safe}}\ne\varnothing$}
+        \State \Return $\mathcal X_{\mathrm{safe}}$ 中系统总能耗最低的方案 $\boldsymbol x^{\mathrm{out}}$
+      \EndIf
+      \State 若必须分配至同一加速器的请求造成区间超载，则返回已证不可行
+      \State \Return 给定预算内未找到可行方案
+    \end{algorithmic}
+    \smallskip
+    \hrule height .8pt
+  \end{minipage}
+\end{algorithm}
+
+若入口热历史已违反温度约束，算法在搜索前报告入口热历史无效。对于有效输入，判定问题不可行需要容量不足或区间超载的证据。
+
+在两类任务的工况中，各请求的相对截止时间相同。算法放宽分配数量的整数限制，逐场景检验两个加速器的计算容量。考虑到请求可跨场景执行，每个加速器的可用时间至多为场景持续时间与相对截止时间之和。
+
+若松弛问题报告不可行，则为两个加速器分别选取非负整数权重。将每个请求在两个加速器上的最短主推理时长分别加权，取二者中的较小值。若这些最小值之和仍超过两个加速器可用时间上限的加权和，即可证明容量不足。
+
+搜索未找到可行方案时，若一组请求的主推理须由同一加速器在某一区间内完成，且最短时长之和超过该区间长度，则可由区间超载证明问题不可行。
+
+对有效输入，若搜索正常结束后既未获得可行方案，也未取得不可行证据，则报告给定预算内未找到可行方案。数值未决、预算耗尽及求解异常均不足以证明原问题不可行。
+
+\begin{samepage}
+\textbf{（2）算法复杂度分析}\quad 对给定频率组合和一个负载筛选上限，记第 $k$ 类任务在截止时间约束下的配额取值数为 $R_k=q_k^{\max}-q_k^{\min}+1$。全部配额向量数 $Q$ 及前 $K-1$ 类配额的组合数 $Q_-$ 分别为
+\begin{equation}
+  Q=\prod_{k=1}^{K}R_k,\qquad Q_-=\prod_{k=1}^{K-1}R_k .
+  \label{eq:mp-quota-enumeration-count}
+\end{equation}
+\end{samepage}
+
+对于两类任务，先计算全部 $Q$ 个整数对的负载，再对满足负载要求的配额去重和排序。对于四类任务，每固定一组前三类配额，只需按式\eqref{eq:mp-four-quota-range}计算一次第四类配额的范围。记各非空区间内实际枚举的整数总数为 $Q_{\mathrm{legal}}$，则时间复杂度为 $O(Q_-+Q_{\mathrm{legal}})$，最坏情况下为 $O(Q)$。枚举时仅需更新两项指标对应的代表性配额，任务类别数和保留数量固定时，辅助空间为常数。
+
+跨场景组合搜索的开销取决于各场景保留的配置数和实际生成的组合数。设 $m_s=|\mathcal M_s|$，$M=\sum_{s=1}^S m_s$，增广状态维数为 $d$。两场景直接配对需要对 $P=m_1m_2$ 个组合排序。对于采用优先队列的两种搜索方式，记实际生成的节点数为 $N_{\mathrm{gen}}$，队列中同时保留的最大节点数为 $F$。
+
+设备映射组合搜索需要记录已访问的组合坐标，每个坐标至多包含 $S$ 个分量。逐场景传递热状态时，对已确定前 $r$ 个场景的部分组合，计算一次预测能耗下界需 $O(d^2\sum_{s=r+1}^S m_s)$ 的时间。对全部节点求和可得时间上界 $O(N_{\mathrm{gen}}Md^2)$。候选检查上限 $N_{\mathrm{chk}}$ 仅限制所检查的完整组合数，最坏情况下生成的部分组合数仍可能随场景数呈指数增长。
+
+记调度窗口内的网格点数为 $N_H=H/\Delta t+1$，单个请求的最大相对截止时间对应的网格长度为 $W_d$。计入后处理占用表的初始化和发生冲突时的逐网格顺延，构造一次完整时序需 $O(N_H+n(W_d+1))$ 的时间。局部调度配置构造还需分别对各配额与相位组合执行模板内的时序检验。
+
+对每个待优化方案，预先计算累计温差积分和后处理可用时段均需 $O(N_H)$ 的时间和空间。设加速器 $u$ 上的请求数为 $n_u$，可选频率数为 $M_u$，每个请求最多有 $W_u$ 个可选的主推理完成时刻。利用前缀最小值后，单加速器动态规划的时间复杂度由 $O(n_uW_u^2M_u^2)$ 降至 $O(n_uW_uM_u^2)$。两个加速器依次求解，可复用回溯表的存储空间。
+
+记一次完整电热评价涉及的功耗事件区间数为 $N_{\mathrm{evt}}$，细分生成的子区间数为 $N_{\mathrm{sub}}$。热网络维数固定时，事件排序、状态传播和区间检验的时间开销合计为 $O(n\log(n+1)+N_{\mathrm{evt}}+N_{\mathrm{sub}})$。事件轨迹和区间转移矩阵所需的存储空间至多随事件数线性增长，细分时还需保存递归路径。表\ref{tab:mp-algorithm-complexity}汇总了配额筛选、跨场景组合搜索及单加速器动态规划的计算复杂度。
+
+\begin{table}[H]
+  \centering\wuhao
+  \setlength{\tabcolsep}{4pt}
+  \renewcommand{\arraystretch}{1.18}
+  \bicaption{算法主要环节的计算复杂度}{Computational complexity of the main algorithmic steps}
+  \label{tab:mp-algorithm-complexity}
+  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}l l l@{}}
+    \toprule
+    \textbf{主要环节} & \textbf{时间复杂度} & \textbf{辅助空间复杂度} \\
+    \midrule
+    两类任务配额筛选 & $O(Q\log(Q+1))$ & $O(Q)$ \\
+    四类任务配额筛选 & $O(Q_-+Q_{\mathrm{legal}})$ & $O(1)$ \\
+    两场景配对与排序 & $O(P\log(P+1))$ & $O(P)$ \\
+    设备映射组合生成 & $O(SN_{\mathrm{gen}}\log(N_{\mathrm{gen}}+1))$ & $O(SN_{\mathrm{gen}})$ \\
+    预测能耗下界计算 & $O(N_{\mathrm{gen}}Md^2)$ & $O(Md^2+d)$ \\
+    局部调度配置组合的队列操作 & $O(SN_{\mathrm{gen}}\log(F+1))$ & $O(F(S+d))$ \\
+    单加速器动态规划 & $O(n_uW_uM_u^2)$ & $O(n_uW_uM_u)$ \\
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+\input{chapters/03-06-experiments}

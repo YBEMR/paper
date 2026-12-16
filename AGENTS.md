@@ -30,7 +30,7 @@
 
 ## 表达方式
 
-- 通过 GitHub 阅读硕士论文时，先看[论文云端入口](thesis/README.md)。本人论文以同一提交的 `thesis/main.pdf` 和 `thesis/main.tex` 实际引用的 LaTeX 章节为准，PDF 批注见[批注索引](thesis/reading/annotations.md)。`research/latex/` 保留为历史版本。阅读文本用于检索，不单独维护 Markdown 正文。研究报告、证据记录与其他材料可继续使用 Markdown。
+- 通过 GitHub 阅读硕士论文时，先看[论文云端入口](thesis/README.md)。以 main 分支 `thesis/main.tex` 引用的章节为准。最新编译稿见 [thesis-pdf 分支的 main.pdf](https://github.com/YBEMR/paper/blob/thesis-pdf/main.pdf)，先核对同分支 `build.json` 的源码版本。main 分支 `thesis/main.pdf` 是保留批注的审阅稿，见[批注索引](thesis/reading/annotations.md)。`research/latex/` 仅作历史对照。阅读文本用于检索，不单独维护 Markdown 正文。研究报告、证据记录与其他材料可继续使用 Markdown。
 - 使用简体中文，先给结论，再给关键依据、适用条件和不确定性。
 - 删除寒暄、空泛评价、重复复述和无关背景；精简不能省略必要论证。
 - 一段说明一个问题；比较候选时可用表格，避免过多标题和嵌套列表。

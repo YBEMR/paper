@@ -1,0 +1,262 @@
+--- a/thesis/chapters/03-mixedprefix.tex
++++ b/thesis/chapters/03-mixedprefix.tex
+@@ -1,5 +1,5 @@
+ % !TeX root = ../main.tex
+-% 研究试稿。3.4 节采用 G 的组合评分、等价查表筛选和精简递推。实验章节未随稿替换。
++% 研究试稿。3.4 节采用一次枚举筛选配额、G 的组合评分、等价查表筛选和精简递推。实验章节未随稿替换。
+ % YBEMR/paper/research/x1_ch3_core_candidate_20261214/，研究版本与正式登记分开。
+ % 独立适配数据另见 552d6c7。参数选择对照使用原始实验版本。
+ \chapter{连续热约束下的多场景异构推理节能调度}
+@@ -394,160 +394,85 @@
+ \subsection{基于任务类别的配额筛选}
+ \label{subsec:mp-class-quota-analysis}
+ 
+-给定频率组合后，同类请求在同一加速器上的主推理时长与参考增量能耗相同，可根据各类请求的分配数量初步比较方案。本文先根据截止时间确定分类配额的取值范围，再依据计算负载与参考增量能耗筛选代表性配额。
+-
+-\begin{samepage}
+-\textbf{（1）分类配额及其取值范围}\quad 设场景 $s$ 中加速器 $u$ 的运行频率为 $\bar f_{s,u}\in\mathcal F_u$。由统一频率限制，场景 $s$ 内释放的请求 $J_i$ 的运行频率满足
+-\begin{equation}
+-  f_i=\bar f_{s,u_i},\qquad J_i\in\mathcal J_s.
+-  \label{eq:mp-scene-uniform-frequency}
+-\end{equation}
+-\end{samepage}
+-
+-场景内各类请求的释放速率固定。若直接统计整个场景的请求数，配额的取值范围会随场景持续时间增长。本文在长度为 $T_{\mathrm{tpl}}$ 的局部任务模板内确定分配数量，并在同一场景中重复使用该模板的分配方式。模板内第 $k$ 类请求数为 $n_{s,k}=\lambda_{s,k}T_{\mathrm{tpl}}$，所选模板长度和释放速率使其为整数。下文讨论单个模板，省略场景下标，记频率组合为 $(f_G,f_N)$。
+-
+-用分配至 NPU 的第 $k$ 类请求数 $q_k$ 表示该类任务的分配配额，其余 $n_k-q_k$ 个请求分配至 GPU。各类任务的配额组成向量
+-\begin{equation}
+-  \boldsymbol q=(q_1,q_2,\ldots,q_K),\qquad q_k\in\{0,1,\ldots,n_k\}.
+-  \label{eq:mp-class-allocation-quota}
+-\end{equation}
+-
+-在不考虑约束的情况下，逐个请求选择加速器共有 $2^{\sum_{k=1}^{K}n_k}$ 种分配方式。按类别统计分配数量后，只需考察 $\prod_{k=1}^{K}(n_k+1)$ 个配额向量。同一配额可对应多种请求分配方式，它们在各加速器上的主推理总时长相同，但请求的等待时间和加速器温度仍可能不同。
+-
+-请求的截止时间进一步限制了配额的取值。设模板中请求 $i$ 的预处理完成时刻和绝对截止时刻分别为 $\widetilde a_i$ 和 $\widetilde d_i$。假定模板起点的预处理资源可用，按式\eqref{eq:mp-preprocess-ready}计算 $\widetilde a_i$。从预处理完成至截止时刻的时间中扣除后处理时长，得到可用于主推理的最大时长
+-\begin{equation}
+-  w_i^{\mathrm{main}}=\widetilde d_i-\widetilde a_i-\delta_{\mathrm{post}}.
+-  \label{eq:mp-template-main-time-window}
+-\end{equation}
+-
+-若某个请求在两个加速器上的主推理时长均超过 $w_i^{\mathrm{main}}$，则舍弃当前频率组合。否则，必须分配至 NPU 的请求数给出配额下限，能够在 NPU 上按期完成的请求数给出配额上限。记第 $k$ 类请求的编号集合为 $\mathcal I_k$，则有
+-\begin{equation}
+-  \begin{aligned}
+-  q_k^{\min}&=\left|\left\{i\in\mathcal I_k:\tau_{k,G}(f_G)>w_i^{\mathrm{main}}\right\}\right|,\\
+-  q_k^{\max}&=\left|\left\{i\in\mathcal I_k:\tau_{k,N}(f_N)\leq w_i^{\mathrm{main}}\right\}\right|.
+-  \end{aligned}
+-  \label{eq:mp-deadline-quota-bounds}
+-\end{equation}
+-
+-综合各类请求的时间要求，得到给定频率组合下的配额集合
+-\begin{equation}
+-  \mathcal Q_{\mathrm d}(f_G,f_N)=\left\{\boldsymbol q\in\mathbb Z^K\;\middle|\;q_k^{\min}\leq q_k\leq q_k^{\max},\quad k\in\mathcal K\right\}.
+-  \label{eq:mp-deadline-quota-set}
+-\end{equation}
+-
+-\begin{samepage}
+-\textbf{（2）计算负载与参考增量能耗}\quad 即使每个请求单独执行时均能按期完成，多个请求集中在同一加速器上仍可能因排队而错过截止时间。将各加速器上所有请求的主推理时长相加，得到 GPU 和 NPU 的计算负载
+-\begin{equation}
+-  \begin{aligned}
+-  L_G(\boldsymbol q)&=\sum_{k=1}^{K}(n_k-q_k)\tau_{k,G}(f_G),\\
+-  L_N(\boldsymbol q)&=\sum_{k=1}^{K}q_k\tau_{k,N}(f_N).
+-  \end{aligned}
++在同一场景中，先固定 GPU 和 NPU 的频率 $(f_G,f_N)$。同类请求在同一设备上的主推理时长和参考增量能耗均相同，因此可以先确定每类请求分给两台设备的数量，再安排具体请求。
++
++\textbf{（1）确定配额范围}\quad 在长度为 $T_{\mathrm{tpl}}=1\,\mathrm s$ 的模板内，第 $k$ 类有 $n_k$ 个请求，其中分配给 NPU 的数量记为 $q_k$。从请求 $i$ 的绝对截止时刻减去预处理完成时刻和后处理时长，得到主推理的可用时间 $w_i=\widetilde d_i-\widetilde a_i-\delta_{\mathrm{post}}$。计算 $\widetilde a_i$ 时假定模板起点的预处理资源可用。若两台设备单独执行该请求均会超时，舍弃当前频率组合。否则，第 $k$ 类中只能由 NPU 按期完成的请求数为 $q_k^{\min}$，可由 NPU 按期完成的请求数为 $q_k^{\max}$。
++
++记 $n_{k,G}=n_k-q_k$、$n_{k,N}=q_k$，省略频率自变量。对配额向量 $\boldsymbol q=(q_1,\ldots,q_K)$，设备负载和主推理相对同频空闲状态的参考增量能耗分别为
++\begin{equation}
++  L_u(\boldsymbol q)=\sum_k n_{k,u}\tau_{k,u},\qquad
++  E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q)=\sum_{u\in\{G,N\}}\sum_k n_{k,u}\Delta P_{k,u}\tau_{k,u}.
+   \label{eq:mp-quota-device-workload}
+ \end{equation}
+-\end{samepage}
+-
+-两个加速器可并行工作，但同一加速器上的主推理须串行执行。因此，完成全部主推理所需的时间至少为两个加速器计算负载中的较大值。称该值为最大设备负载，记为
+-\begin{equation}
+-  L(\boldsymbol q)=\max\{L_G(\boldsymbol q),L_N(\boldsymbol q)\}.
+-  \label{eq:mp-quota-maximum-workload}
+-\end{equation}
+-
+-配额还决定了各加速器用于主推理的参考增量能耗。此时尚未安排请求的执行时刻，无法确定温度轨迹，故先在功耗参考温度下比较主推理相对于同频率空闲状态增加的能耗。由表\ref{tab:mp-accelerator-power-states}可知，第 $k$ 类请求在加速器 $u$ 上的参考增量能耗为
+-\begin{equation}
+-  e_{k,u}^{\mathrm{ref}}(f_u)=\Delta P_{k,u}(f_u)\tau_{k,u}(f_u).
+-  \label{eq:mp-task-reference-incremental-energy}
+-\end{equation}
+-
+-按各类请求的分配数量加权求和，得到模板内的主推理参考增量能耗
+-\begin{equation}
+-  E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q)=\sum_{k=1}^{K}\left[(n_k-q_k)e_{k,G}^{\mathrm{ref}}(f_G)+q_ke_{k,N}^{\mathrm{ref}}(f_N)\right].
+-  \label{eq:mp-quota-reference-incremental-energy}
+-\end{equation}
+-
+-由式\eqref{eq:mp-quota-device-workload}和式\eqref{eq:mp-quota-reference-incremental-energy}可知，参考增量能耗最低的配额未必使最大设备负载最小。例如，若某个请求在 NPU 上的参考增量能耗更低，而 NPU 的负载已高于 GPU，则将该请求由 GPU 转至 NPU 虽可降低参考增量能耗，却会提高完成全部主推理所需时间的下界。
+-
+-\textbf{（3）代表性配额的选择}\quad 为兼顾计算负载与能耗，算法在给定的负载上限下，分别保留参考增量能耗较低和最大设备负载较小的配额。设负载筛选上限为 $B$，则满足单请求时间要求和设备负载限制的配额集合为
+-\begin{equation}
+-  \mathcal Q_B(f_G,f_N)=\left\{\boldsymbol q\in\mathcal Q_{\mathrm d}(f_G,f_N):L_G(\boldsymbol q)\leq B,\quad L_N(\boldsymbol q)\leq B\right\}.
+-  \label{eq:mp-workload-screened-quota-set}
+-\end{equation}
+-
+-图\ref{fig:mp-quota-screening}以两类任务为例说明配额的筛选过程。矩形给出了单请求时间要求所允许的配额范围，其中同时满足两个加速器负载限制的整数点构成 $\mathcal Q_B(f_G,f_N)$。
++
++依次枚举前 $K-1$ 个配额，每个配额均取上下限内的整数。记 $q_K=0$ 时两台设备的负载为 $G_0,N_0$。将一个第 $K$ 类请求改分给 NPU，GPU 负载减少 $\tau_{K,G}$，NPU 负载增加 $\tau_{K,N}$。令 $B$ 为最宽的负载上限，则只需遍历下式中的整数，区间为空时跳过。
++\begin{equation}
++  \max\!\left\{q_K^{\min},\left\lceil\frac{G_0-B}{\tau_{K,G}}\right\rceil\right\}
++  \le q_K\le
++  \min\!\left\{q_K^{\max},\left\lfloor\frac{B-N_0}{\tau_{K,N}}\right\rfloor\right\}.
++  \label{eq:mp-quota-last-range}
++\end{equation}
++
++\textbf{（2）一次枚举选出代表配额}\quad 记 $L=\max\{L_G,L_N\}$。图\ref{fig:mp-quota-screening}中，配额 $(0,8)$ 使 $L$ 最小，$(7,1)$ 使参考增量能耗最低。收紧负载上限可能排除后者。
+ 
+ \begin{figure}[H]
+   \centering
+-  \includegraphics[width=.96\linewidth]{assets/ch03/ch03_quota_screening.pdf}
++  \includegraphics[width=.80\linewidth]{assets/ch03/ch03_quota_screening.pdf}
+   \bicaption{给定频率组合下的配额筛选示意图}{Illustration of quota screening for a fixed frequency pair}
+   \label{fig:mp-quota-screening}
+   \par\smallskip
+-  \parbox{.96\linewidth}{\centering\wuhao\setlength{\baselineskip}{13pt}图中配额空间由示意参数构造，未采用实验平台数据。\par}
++  \parbox{.96\linewidth}{\centering\wuhao\setlength{\baselineskip}{13pt}图中采用示意参数，未使用实验平台数据。\par}
+ \end{figure}
+ 
+-图中的配额 $(0,8)$ 和 $(7,1)$ 都使两个加速器的负载相等。前者的最大设备负载最小，后者的参考增量能耗最低。若将负载上限收紧，后者可能被排除。为保留不同负载水平下的代表性配额，算法设置多档筛选上限 $\mathcal B=\{B_1,\ldots,B_m\}$，其中 $0<B_1<\cdots<B_m\leq T_{\mathrm{tpl}}$。
+-
+-对每个 $B\in\mathcal B$，若 $\mathcal Q_B(f_G,f_N)$ 非空，则分别选取参考增量能耗最低的至多 $R_E(K)$ 个配额和最大设备负载最小的至多 $R_L(K)$ 个配额。首要指标相同时，优先选择另一指标较小者。合并各档结果并去重，即得到当前频率组合下的代表性配额。负载上限仅用于筛选候选，具体请求能否按期完成还需检验执行时序。
+-
+-对于两类任务，直接枚举式\eqref{eq:mp-deadline-quota-set}中的整数对，剔除负载超过 $B$ 的配额。对于四类任务，固定前三类配额后，可由两个加速器的剩余容量直接确定第四类配额的枚举范围。
+-
+-\begin{samepage}
+-记 $q_4=0$ 时按式\eqref{eq:mp-quota-device-workload}计算的 GPU 和 NPU 负载分别为 $G_0$ 和 $N_0$。当第四类配额为 $q_4$ 时，两者分别为 $G_0-q_4\tau_{4,G}(f_G)$ 和 $N_0+q_4\tau_{4,N}(f_N)$。前者不超过 $B$ 给出 $q_4$ 的下限，后者不超过 $B$ 给出其上限。结合式\eqref{eq:mp-deadline-quota-bounds}并取整，得到
+-\begin{equation}
+-  \begin{aligned}
+-    q_{\mathrm{lo}}&=\max\left\{q_4^{\min},\left\lceil\frac{G_0-B}{\tau_{4,G}(f_G)}\right\rceil\right\},\\
+-    q_{\mathrm{hi}}&=\min\left\{q_4^{\max},\left\lfloor\frac{B-N_0}{\tau_{4,N}(f_N)}\right\rfloor\right\}.
+-  \end{aligned}
+-  \label{eq:mp-four-quota-range}
+-\end{equation}
+-\end{samepage}
+-
+-若 $q_{\mathrm{lo}}>q_{\mathrm{hi}}$，则当前前三类配额下没有满足筛选条件的第四类配额。否则，逐一考察 $q_{\mathrm{lo}}$ 至 $q_{\mathrm{hi}}$ 的全部整数，按上述两项指标更新保留的配额。该区间覆盖了满足筛选条件的所有取值，只有入选的配额参与后续的局部调度配置构造。
++负载上限依次取模板时长的 $85\%$、$90\%$、$95\%$、$98\%$ 和 $100\%$，即 $B=T_{\mathrm{tpl}}$。将每个配额归入能容纳它的最小一档。各档按 $(E_{\mathrm a}^{\mathrm{ref}},L,\boldsymbol q)$ 的字典序保留前 $R_E$ 项，再从小到大逐档合并，每次只留前 $R_E$ 项并将其加入候选集。档内落选的配额在合并后仍有至少 $R_E$ 项排在它之前，故不会漏掉任一上限下的入选配额。
++
++例如，若 $L=0.93\,\mathrm s$，则该配额从第三档开始参与能耗比较。另按 $(L,E_{\mathrm a}^{\mathrm{ref}},\boldsymbol q)$ 排序时，收紧上限只会删去末尾的配额，故只需在最宽上限下取一次前 $R_L$ 项。两组结果取并集。两类任务取 $(R_E,R_L)=(3,2)$，四类任务取 $(1,1)$，不足时全部保留。
+ 
+ \subsection{局部调度配置构造}
+ \label{subsec:mp-capacity-constrained-scene-candidates}
+ 
+-分类配额确定了各类请求在两个加速器上的分配数量。对于每个代表性配额，先通过交织分配确定各请求的执行设备，再检验局部时序，并按参考系统能耗为各场景选取候选调度配置。
+-
+-\textbf{（1）基于配额的交织分配}\quad 为避免同类请求集中在一个加速器上排队，按配额比例从同类请求的释放序列中尽量均匀地选取分配至 NPU 的请求。
+-
+-以第 $k$ 类任务为例，设 $n_k>0$，按释放顺序将请求编号为 $0,\ldots,n_k-1$。每读入一个请求，累计值增加 $q_k/n_k$。若其整数部分随之增加，则将当前请求分配至 NPU，否则分配至 GPU。引入整数相位 $\phi_k\in[0,n_k-1]$，将累计值的初值设为 $\phi_k/n_k$，即可调整分配位置。记 $b_{k,j}$ 为编号 $j$ 的请求是否分配至 NPU 的指示量，$u_{k,j}$ 为其执行设备，则有
+-\begin{equation}
+-  \begin{aligned}
+-  b_{k,j}&=\left\lfloor\frac{(j+1)q_k+\phi_k}{n_k}\right\rfloor-\left\lfloor\frac{jq_k+\phi_k}{n_k}\right\rfloor,\\
+-  u_{k,j}&=\begin{cases}N,&b_{k,j}=1,\\G,&b_{k,j}=0.\end{cases}
+-  \end{aligned}
++相同配额下，改变同类请求的分配位置不影响设备负载，却会改变排队时间。本文按配额比例交织分配同类请求，再逐一检验局部时序。
++
++\textbf{（1）按配额交织分配}\quad 对第 $k$ 类的 $n_k>0$ 个请求，按释放顺序从 $0$ 开始编号。令计数器初值为相位 $\phi_k$。每读入一个请求，计数器增加 $q_k$。若达到或超过 $n_k$，则分给 NPU 并从计数器中扣除 $n_k$，否则分给 GPU。等价地，编号为 $j$ 的请求分给 NPU 当且仅当
++\begin{equation}
++  \big((j+1)q_k+\phi_k\big)\bmod n_k<q_k,\qquad 0\le j<n_k.
+   \label{eq:mp-quota-interleaved-assignment}
+ \end{equation}
+ 
+-对式\eqref{eq:mp-quota-interleaved-assignment}求和时，中间的取整项两两抵消，故 $\sum_{j=0}^{n_k-1}b_{k,j}=q_k$。对任意一段连续的同类请求，两端舍去的小数部分均在 $[0,1)$ 内，故实际分配至 NPU 的请求数与按比例计算的数量相差不足 1。
+-
+-例如，当 $n_k=8$、$q_k=3$ 时，取零相位 $\phi_k=0$，分配至 NPU 的请求编号为 $2$、$5$、$7$。改取半相位 $\phi_k=\lfloor n_k/2\rfloor=4$ 后，编号变为 $1$、$3$、$6$。各类任务全取零相位或全取半相位构成两种组合。从零相位或半相位开始，按类别编号交替取值，得到另外两种组合。
+-
+-\textbf{（2）局部时序检验与配置保留}\quad 频率组合、分类配额和交织相位共同确定了局部调度配置。由于主推理时长和资源冲突仍可能导致请求超期，还需检验局部执行时序。
+-
+-算法先按式\eqref{eq:mp-template-main-time-window}逐一检查请求在所选加速器上的主推理时长，再按释放顺序构造模板内的执行时序。局部检验以两个加速器各自的最低频率为入口频率，并在模板末尾预留收尾时段。设加速器 $u$ 上已安排的最后一个请求在 $t_u^{\mathrm{free}}$ 完成主推理，运行频率为 $f_u^{\mathrm{last}}$。下一个请求须等到预处理和必要的频率切换均已完成，因此先将其主推理开始时刻取为
++考察任意连续的 $m$ 个同类请求。设其中 $h$ 个请求分给 NPU，分配前后的计数器值分别为 $a$ 和 $b$，则 $b=a+mq_k-hn_k$。由于 $0\le a,b<n_k$，有 $|h-mq_k/n_k|<1$。遍历整个模板后，计数器回到初值，恰有 $q_k$ 个请求分给 NPU。
++
++将奇数编号和偶数编号的任务类别分为两组。每组独立选择零相位或半相位，即 $\phi_k=0$ 或 $\phi_k=\lfloor n_k/2\rfloor$，共得到四种组合。以 $n_k=8$、$q_k=3$ 为例，两种相位的分配结果见下表，$G$ 和 $N$ 分别代表 GPU 和 NPU。
++\begin{center}
++  \renewcommand{\arraystretch}{1.25}
++  \begin{tabular}{c*{8}{c}}
++    \hline
++    请求编号 $j$ & 0 & 1 & 2 & 3 & 4 & 5 & 6 & 7 \\
++    \hline
++    $\phi_k=0$ & $G$ & $G$ & $N$ & $G$ & $G$ & $N$ & $G$ & $N$ \\
++    $\phi_k=4$ & $G$ & $N$ & $G$ & $N$ & $G$ & $G$ & $N$ & $G$ \\
++    \hline
++  \end{tabular}
++\end{center}
++
++\textbf{（2）检验时序并保留配置}\quad 频率组合、配额和相位共同确定一个局部配置。先逐一检查所选设备的主推理时长是否超过 $w_i$。通过后，以两台设备各自的最低频率为入口频率，在模板末尾预留收尾时段，并按请求释放顺序构造时序。
++
++记设备 $u$ 上上一次主推理的完成时刻和频率为 $t_u^{\mathrm{free}}$ 和 $f_u^{\mathrm{last}}$，初值分别为零和入口频率。请求 $i$ 需等待预处理和必要的切频完成，故从以下时刻开始尝试安排主推理
+ \begin{equation}
+   \widetilde s_i=\max\{\widetilde a_i,t_u^{\mathrm{free}}+t_{\mathrm{sw}}(f_u^{\mathrm{last}},f_u)\}.
+   \label{eq:mp-local-inference-start}
+ \end{equation}
+-
+-主推理结束后，请求须立即占用共享的后处理资源。若该时段与已安排的后处理时段重叠，则每次将主推理开始时刻顺延 $\Delta t$，直至消除冲突。若有请求无法按期完成，则舍弃该配置。
+-
+-得到局部执行时序后，除主推理的参考增量能耗外，还可计入加速器空闲、频率切换、CPU 预处理和后处理及其他固定功耗对应的能耗。为避免逐一求解温度轨迹，先在功耗参考温度下比较各配置的系统能耗。记通过局部时序检验的方案为 $\widetilde{\boldsymbol x}$，其参考系统能耗为
+-\begin{equation}
+-  \widetilde E_{\mathrm{sys}}^{\mathrm{ref}}(\widetilde{\boldsymbol x})=\int_0^{T_{\mathrm{tpl}}+T_{\mathrm{tail}}}\left[\boldsymbol 1^{\mathsf T}\boldsymbol p^{\mathrm{ref}}(t;\widetilde{\boldsymbol x})+P_{\mathrm{ext}}\right]\,\mathrm dt.
+-  \label{eq:mp-local-reference-system-energy}
+-\end{equation}
+-
+-对每种频率组合，按参考系统能耗从低到高保留至多 $R_C$ 个局部调度配置。对于四类任务，先按模板内实际请求的频率序列去重，再按上述规则保留配置。每个配置的分配方式在场景内的各个模板中重复使用。
+-
+-将各频率组合下保留的配置汇集为场景 $s$ 的候选集合 $\mathcal M_s$。当任务流包含三个及以上场景时，组合搜索前还需在各场景内分别去重。若两个配置的频率组合、分类配额以及按请求释放顺序排列的执行设备与频率序列均相同，则只保留一个。
++后处理必须紧接主推理。若后处理时段已被占用，则将主推理起点顺延一个网格 $\Delta t$ 后重试，直至消除冲突或超过截止时间。只要有一个请求超期，便舍弃该配置。
++
++对通过检验的配置，在参考温度下累计模板及收尾时段的系统能耗，计入主推理、空闲、切频、CPU 预处理与后处理及其他固定功耗。各频率组合按该能耗升序保留至多 $R_C=3$ 个配置，汇为场景候选集 $\mathcal M_s$。四类任务在截取前三项前先合并请求频率序列相同的配置，两类任务直接截取。排序时能耗保留十位小数，同分时按配额及相位的字典序排列。
++
++同一配置在场景内逐模板重复使用。若场景数 $S\ge3$，则在组合搜索前，对频率组合、配额和逐请求设备与频率序列均相同的配置只保留首项。局部检验未计入前一场景的排队和温度影响，完整时序与连续温度约束仍须在场景拼接后检验。
+ 
+ \subsection{跨场景组合搜索与待优化方案筛选}
+ \label{subsec:mp-cross-scene-combination-search}
+ 
+ 前一场景的请求可能占用下一场景的执行时间。若每个场景仅保留一个局部配置，部分请求就可能因等待设备而错过截止时间。本文按场景顺序扩展多个候选组合，再对完整任务流检验时序和温度约束。
+ 
+-\textbf{（1）局部配置评分}\quad 对配置 $\eta_s\in\mathcal M_s$，令 $n_{k,G}=n_k-q_k$、$n_{k,N}=q_k$，第 $k$ 类请求在设备 $u$ 上的时间占比为 $\rho_{k,u}=n_{k,u}\tau_{k,u}(f_u)/T_{\mathrm{tpl}}$。以同频空闲功耗为基准，计算平均参考功耗和温度系数
++\textbf{（1）局部配置评分}\quad 对 $\eta_s\in\mathcal M_s$，第 $k$ 类占用设备 $u$ 的比例为 $\rho_{k,u}=n_{k,u}\tau_{k,u}(f_u)/T_{\mathrm{tpl}}$。以同频空闲功耗为基准，计算平均参考功耗和温度系数
+ \begin{equation}
+   \begin{aligned}
+   \bar P_u^{\mathrm{ref}}&=P_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^K\rho_{k,u}\Delta P_{k,u}(f_u),\\
+@@ -656,9 +581,9 @@
+       \State 若入口热历史无效，则返回相应输入状态
+       \State 对两类任务检验容量松弛，若不可行且有整数加权容量不足的证据，则返回已证不可行
+       \For{各场景 $s$}
+-        \State 遍历频率组合，按截止时间与负载限制筛选分类配额
+-        \State 交织分配并检验局部时序，四类任务先按请求的频率序列去重
+-        \State 对每种频率组合，按参考系统能耗保留至多 $R_C$ 个配置，组成 $\mathcal M_s$
++        \State 对每种频率组合，按式\eqref{eq:mp-quota-last-range}枚举配额，合并各档能耗代表与全局低负载代表
++        \State 对奇偶两组各选零相位或半相位，交织分配并检验局部时序，四类任务先去重
++        \State 每种频率组合按参考系统能耗保留至多 $R_C$ 个配置，组成 $\mathcal M_s$
+         \State 若 $S\geq 3$，则按频率组合、分类配额及请求的执行设备与频率序列对 $\mathcal M_s$ 去重
+       \EndFor
+       \State 初始化仅含空组合的候选集合，累计分数置零
+@@ -703,14 +628,14 @@
+ 对有效输入，若搜索正常结束后既未获得可行方案，也未取得不可行证据，则报告给定预算内未找到可行方案。数值未决、预算耗尽及求解异常均不足以证明原问题不可行。
+ 
+ \begin{samepage}
+-\textbf{（2）算法复杂度分析}\quad 对给定频率组合和一个负载筛选上限，记第 $k$ 类任务在截止时间约束下的配额取值数为 $R_k=q_k^{\max}-q_k^{\min}+1$。全部配额向量数 $Q$ 及前 $K-1$ 类配额的组合数 $Q_-$ 分别为
++\textbf{（2）算法复杂度分析}\quad 对给定频率组合，记第 $k$ 类任务在截止时间约束下的配额取值数为 $R_k=q_k^{\max}-q_k^{\min}+1$。全部配额向量数 $Q$ 及前 $K-1$ 类配额的组合数 $Q_-$ 分别为
+ \begin{equation}
+   Q=\prod_{k=1}^{K}R_k,\qquad Q_-=\prod_{k=1}^{K-1}R_k .
+   \label{eq:mp-quota-enumeration-count}
+ \end{equation}
+ \end{samepage}
+ 
+-对于两类任务，先计算全部 $Q$ 个整数对的负载，再对满足负载要求的配额去重和排序。对于四类任务，每固定一组前三类配额，只需按式\eqref{eq:mp-four-quota-range}计算一次第四类配额的范围。记各非空区间内实际枚举的整数总数为 $Q_{\mathrm{legal}}$，则时间复杂度为 $O(Q_-+Q_{\mathrm{legal}})$，最坏情况下为 $O(Q)$。枚举时仅需更新两项指标对应的代表性配额，任务类别数和保留数量固定时，辅助空间为常数。
++每固定一组前 $K-1$ 类配额，按式\eqref{eq:mp-quota-last-range}计算末类配额区间。记各区间内的整数总数为 $Q_{\mathrm{legal}}$。当类别数、负载档数和每档保留数量固定时，每个配额只需常数次比较和更新。确定配额上下限后，一次枚举和合并的时间复杂度为 $O(Q_-+Q_{\mathrm{legal}})$，最坏为 $O(Q)$，辅助空间为 $O(1)$。
+ 
+ 设场景 $s$ 含 $n_s$ 个请求，保留 $m_s=|\mathcal M_s|$ 个局部配置，令 $M=\sum_s m_s$。记第 $s$ 层实际生成的组合数为 $B_s$，则 $B_1=m_1$ 且 $B_s\leq Wm_s$。热网络维数固定时，计算局部评分并按设备映射为各配置分配编号共需 $O(\sum_s(K+n_s)m_s)$ 的时间。这里将已有的请求分配序列视为输入，用散列表识别相同序列，按平均查找开销计。
+ 
+@@ -734,8 +659,7 @@
+     \toprule
+     \textbf{主要环节} & \textbf{时间复杂度} & \textbf{辅助空间复杂度} \\
+     \midrule
+-    两类任务配额筛选 & $O(Q\log(Q+1))$ & $O(Q)$ \\
+-    四类任务配额筛选 & $O(Q_-+Q_{\mathrm{legal}})$ & $O(1)$ \\
++    配额枚举与合并 & $O(Q_-+Q_{\mathrm{legal}})$ & $O(1)$ \\
+     局部配置评分与映射编码 & $O(\sum_s (K+n_s)m_s)$ & $O(M)$ \\
+     逐层组合与筛选 & $O(\sum_s sB_s\log(B_s+1))$ & $O(\max_s sB_s)$ \\
+     单加速器动态规划 & $O(n_uW_uM_u^2)$ & $O(n_uW_uM_u)$ \\

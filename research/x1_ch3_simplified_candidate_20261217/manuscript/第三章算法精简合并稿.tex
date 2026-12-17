@@ -1,0 +1,150 @@
+igure}
+
+\subsection{基于任务类别的配额筛选}
+\label{subsec:mp-class-quota-analysis}
+
+在同一场景中，先固定 GPU 和 NPU 的频率 $(f_G,f_N)$。同类请求在同一设备上的主推理时长和参考增量能耗均相同，因此可以先确定每类请求分给两台设备的数量，再安排具体请求。
+
+\textbf{（1）确定配额范围}\quad 在长度为 $T_{\mathrm{tpl}}=1\,\mathrm s$ 的模板内，第 $k$ 类有 $n_k$ 个请求，其中分配给 NPU 的数量记为 $q_k$。从请求 $i$ 的绝对截止时刻减去预处理完成时刻和后处理时长，得到主推理的可用时间 $w_i=\widetilde d_i-\widetilde a_i-\delta_{\mathrm{post}}$。计算 $\widetilde a_i$ 时假定模板起点的预处理资源可用。若两台设备单独执行该请求均会超时，舍弃当前频率组合。否则，第 $k$ 类中只能由 NPU 按期完成的请求数为 $q_k^{\min}$，可由 NPU 按期完成的请求数为 $q_k^{\max}$。
+
+记 $n_{k,G}=n_k-q_k$、$n_{k,N}=q_k$，省略频率自变量。对配额向量 $\boldsymbol q=(q_1,\ldots,q_K)$，设备负载和主推理相对同频空闲状态的参考增量能耗分别为
+\begin{equation}
+  L_u(\boldsymbol q)=\sum_k n_{k,u}\tau_{k,u},\qquad
+  E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q)=\sum_{u\in\{G,N\}}\sum_k n_{k,u}\Delta P_{k,u}\tau_{k,u}.
+  \label{eq:mp-quota-device-workload}
+\end{equation}
+
+依次枚举前 $K-1$ 个配额，每个配额均取上下限内的整数。记 $q_K=0$ 时两台设备的负载为 $G_0,N_0$。将一个第 $K$ 类请求改分给 NPU，GPU 负载减少 $\tau_{K,G}$，NPU 负载增加 $\tau_{K,N}$。令 $B$ 为最宽的负载上限，则只需遍历下式中的整数，区间为空时跳过。
+\begin{equation}
+  \max\!\left\{q_K^{\min},\left\lceil\frac{G_0-B}{\tau_{K,G}}\right\rceil\right\}
+  \le q_K\le
+  \min\!\left\{q_K^{\max},\left\lfloor\frac{B-N_0}{\tau_{K,N}}\right\rfloor\right\}.
+  \label{eq:mp-quota-last-range}
+\end{equation}
+
+\textbf{（2）一次枚举选出代表配额}\quad 记 $L=\max\{L_G,L_N\}$。图\ref{fig:mp-quota-screening}中，配额 $(0,8)$ 使 $L$ 最小，$(7,1)$ 使参考增量能耗最低。收紧负载上限可能排除后者。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.80\linewidth]{assets/ch03/ch03_quota_screening.pdf}
+  \bicaption{给定频率组合下的配额筛选示意图}{Illustration of quota screening for a fixed frequency pair}
+  \label{fig:mp-quota-screening}
+  \par\smallskip
+  \parbox{.96\linewidth}{\centering\wuhao\setlength{\baselineskip}{13pt}图中采用示意参数，未使用实验平台数据。\par}
+\end{figure}
+
+负载上限依次取模板时长的 $85\%$、$90\%$、$95\%$、$98\%$ 和 $100\%$，即 $B=T_{\mathrm{tpl}}$。将每个配额归入能容纳它的最小一档。各档按 $(E_{\mathrm a}^{\mathrm{ref}},L,\boldsymbol q)$ 的字典序保留前 $R_E$ 项，再从小到大逐档合并，每次只留前 $R_E$ 项并将其加入候选集。档内落选的配额在合并后仍有至少 $R_E$ 项排在它之前，故不会漏掉任一上限下的入选配额。
+
+例如，若 $L=0.93\,\mathrm s$，则该配额从第三档开始参与能耗比较。另按 $(L,E_{\mathrm a}^{\mathrm{ref}},\boldsymbol q)$ 排序时，收紧上限只会删去末尾的配额，故只需在最宽上限下取一次前 $R_L$ 项。两组结果取并集。两类任务取 $(R_E,R_L)=(3,2)$，四类任务取 $(1,1)$，不足时全部保留。
+
+\subsection{局部调度配置构造}
+\label{subsec:mp-capacity-constrained-scene-candidates}
+
+相同配额下，改变同类请求的分配位置不影响设备负载，却会改变排队时间。本文按配额比例交织分配同类请求，再逐一检验局部时序。
+
+\textbf{（1）按配额交织分配}\quad 对第 $k$ 类的 $n_k>0$ 个请求，按释放顺序从 $0$ 开始编号。令计数器初值为相位 $\phi_k$。每读入一个请求，计数器增加 $q_k$。若达到或超过 $n_k$，则分给 NPU 并从计数器中扣除 $n_k$，否则分给 GPU。等价地，编号为 $j$ 的请求分给 NPU 当且仅当
+\begin{equation}
+  \big((j+1)q_k+\phi_k\big)\bmod n_k<q_k,\qquad 0\le j<n_k.
+  \label{eq:mp-quota-interleaved-assignment}
+\end{equation}
+
+考察任意连续的 $m$ 个同类请求。设其中 $h$ 个请求分给 NPU，分配前后的计数器值分别为 $a$ 和 $b$，则 $b=a+mq_k-hn_k$。由于 $0\le a,b<n_k$，有 $|h-mq_k/n_k|<1$。遍历整个模板后，计数器回到初值，恰有 $q_k$ 个请求分给 NPU。
+
+将奇数编号和偶数编号的任务类别分为两组。每组独立选择零相位或半相位，即 $\phi_k=0$ 或 $\phi_k=\lfloor n_k/2\rfloor$，共得到四种组合。以 $n_k=8$、$q_k=3$ 为例，两种相位的分配结果见下表，$G$ 和 $N$ 分别代表 GPU 和 NPU。
+\begin{center}
+  \renewcommand{\arraystretch}{1.25}
+  \begin{tabular}{c*{8}{c}}
+    \hline
+    请求编号 $j$ & 0 & 1 & 2 & 3 & 4 & 5 & 6 & 7 \\
+    \hline
+    $\phi_k=0$ & $G$ & $G$ & $N$ & $G$ & $G$ & $N$ & $G$ & $N$ \\
+    $\phi_k=4$ & $G$ & $N$ & $G$ & $N$ & $G$ & $G$ & $N$ & $G$ \\
+    \hline
+  \end{tabular}
+\end{center}
+
+\textbf{（2）检验时序并保留配置}\quad 频率组合、配额和相位共同确定一个局部配置。先逐一检查所选设备的主推理时长是否超过 $w_i$。通过后，以两台设备各自的最低频率为入口频率，在模板末尾预留收尾时段，并按请求释放顺序构造时序。
+
+记设备 $u$ 上上一次主推理的完成时刻和频率为 $t_u^{\mathrm{free}}$ 和 $f_u^{\mathrm{last}}$，初值分别为零和入口频率。请求 $i$ 需等待预处理和必要的切频完成，故从以下时刻开始尝试安排主推理
+\begin{equation}
+  \widetilde s_i=\max\{\widetilde a_i,t_u^{\mathrm{free}}+t_{\mathrm{sw}}(f_u^{\mathrm{last}},f_u)\}.
+  \label{eq:mp-local-inference-start}
+\end{equation}
+后处理必须紧接主推理。若后处理时段已被占用，则将主推理起点顺延一个网格 $\Delta t$ 后重试，直至消除冲突或超过截止时间。只要有一个请求超期，便舍弃该配置。
+
+对通过检验的配置，在参考温度下累计模板及收尾时段的系统能耗，计入主推理、空闲、切频、CPU 预处理与后处理及其他固定功耗。各频率组合按该能耗升序保留至多 $R_C=3$ 个配置，汇为场景候选集 $\mathcal M_s$。四类任务在截取前三项前先合并请求频率序列相同的配置，两类任务直接截取。排序时能耗保留十位小数，同分时按配额及相位的字典序排列。
+
+同一配置在场景内逐模板重复使用。若场景数 $S\ge3$，则在组合搜索前，对频率组合、配额和逐请求设备与频率序列均相同的配置只保留首项。局部检验未计入前一场景的排队和温度影响，完整时序与连续温度约束仍须在场景拼接后检验。
+
+\subsection{跨场景组合搜索与待优化方案筛选}
+\label{subsec:mp-cross-scene-combination-search}
+
+前一场景的请求可能占用下一场景的执行时间。若每个场景仅保留一个局部配置，部分请求就可能因等待设备而错过截止时间。本文按场景顺序扩展多个候选组合，再对完整任务流检验时序和温度约束。
+
+\textbf{（1）局部配置评分}\quad 对 $\eta_s\in\mathcal M_s$，第 $k$ 类占用设备 $u$ 的比例为 $\rho_{k,u}=n_{k,u}\tau_{k,u}(f_u)/T_{\mathrm{tpl}}$。以同频空闲功耗为基准，计算平均参考功耗和温度系数
+\begin{equation}
+  \begin{aligned}
+  \bar P_u^{\mathrm{ref}}&=P_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^K\rho_{k,u}\Delta P_{k,u}(f_u),\\
+  \bar\beta_u&=\beta_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^K\rho_{k,u}[\beta_{k,u}^{\mathrm{act}}(f_u)-\beta_u^{\mathrm{idle}}(f_u)].
+  \end{aligned}
+  \label{eq:mp-scene-average-accelerator-power}
+\end{equation}
+将模板内全部请求的预处理和后处理增量能耗之和除以模板时长，再加上 CPU 基础功耗，得到 CPU 的平均参考功耗。其余参数沿用第\ref{subsec:mp-power-model}节的设定。将各节点的平均参考功耗及校准后的温度系数组成向量，按整条任务流的初始温差 $\boldsymbol\theta(0)$ 计算评分
+\begin{equation}
+  C_s(\eta_s)=T_{\mathrm{sc}}\left[\boldsymbol 1^{\mathsf T}\bar{\boldsymbol p}^{\mathrm{ref}}_s+
+  \bar{\boldsymbol\beta}_s^{\mathsf T}\boldsymbol\theta(0)+P_{\mathrm{ext}}\right].
+  \label{eq:mp-scene-static-score}
+\end{equation}
+同一配置只需评分一次。组合分数为各场景评分之和，仅用于确定搜索次序。
+
+\textbf{（2）逐层保留候选组合}\quad 从空组合开始，将上一层保留的每个组合与 $\mathcal M_s$ 中的配置逐一拼接，按累计分数升序排列。排序时将分数舍入到小数点后十位，同分时按配置序号向量的字典序排列，累加仍用原值。若两个组合按请求释放顺序记录的执行设备序列相同，则视为同一映射。先为每种映射选取首个组合，达到宽度 $W$ 即停止。若仍有空位，再按原次序从其余组合中补足。
+
+处理完全部场景后，按累计分数升序考察至多 $N_{\mathrm{chk}}$ 个组合，去重前计数。对相同的逐请求设备与频率序列只构造一次完整时序，收集至多 $N_{\mathrm{pool}}$ 个时序可行方案。仍优先保留不同映射，再按原次序补足，得到至多含 $N_{\mathrm{init}}$ 项的集合 $\mathcal X_{\mathrm{init}}$。本文取 $W=N_{\mathrm{chk}}=384$、$N_{\mathrm{pool}}=128$、$N_{\mathrm{init}}=20$。按第\ref{subsec:mp-schedule-evaluation}节从给定热历史出发，逐一计算系统总能耗和连续温度轨迹。搜索未找到解并不能证明原问题不可行。
+
+\textbf{（3）选择待调频方案}\quad 初始能耗略高的方案可能有更多降频余地。对场景 $s$ 内释放的请求 $i$，后处理结束到截止时刻还剩 $d_i-c_i-\delta_{\mathrm{post}}$。由于场景内重复使用同一模板，按释放场景统计的设备负载比例可直接用 $L_{u_i}(\boldsymbol q_s)/T_{\mathrm{tpl}}$ 表示。用设备空闲比例折减剩余时间，再加上当前主推理时长，得到主推理与切频可用的估计时长 $\widehat w_i=(c_i-s_i)+[1-L_{u_i}(\boldsymbol q_s)/T_{\mathrm{tpl}}](d_i-c_i-\delta_{\mathrm{post}})$。
+
+设第 $k$ 类请求在设备 $u$ 上的当前频率为 $f$，可用时长为 $w$。在同一设备上，先找出切频与主推理总时长不超过 $w$ 的频率，再取参考增量能耗与切换增量能耗之和的最小值。用当前频率的参考增量能耗减去该值，得到预计节能量 $B_{k,u}(f,w)$。保留当前频率也满足时长要求，故预计节能量非负。各档频率和网格时长对应的结果可预先制表。
+
+从完整电热评价得到的系统总能耗中减去各请求的预计节能量，得到筛选分数
+\begin{equation}
+  \Psi(\boldsymbol x)=E_{\mathrm{sys}}(\boldsymbol x)-\sum_{i=1}^{n} B_{k_i,u_i}(f_i,\widehat w_i).
+  \label{eq:mp-mapping-optimization-priority}
+\end{equation}
+对通过连续温度检验的方案，按 $\Psi$ 从小到大选取至多 $N_{\mathrm{opt}}=4$ 种映射，每种只取首个方案。若时序可行方案均未通过温度检验，则改按采样峰温、系统总能耗依次升序选取。没有时序可行方案时跳过调频。不同请求可能竞争同一段空闲时间，实际节能量须在调频后重新评价。
+
+\subsection{基于动态规划的频率与时序优化}
+\label{subsec:mp-thermal-aware-dp}
+
+降低频率通常会延长主推理时间。若完成时刻固定，延长的部分只能占用请求开始前的空闲时间。为利用相邻请求之间的时间余量，本文固定设备映射和各设备上的请求顺序，同时调整运行频率与执行时刻。
+
+\textbf{（1）状态与可行条件}\quad 设加速器 $u$ 依次执行请求 $i_1,\ldots,i_{n_u}$。以第 $j$ 个请求的主推理完成时刻 $t$ 和频率 $f$ 为状态，记 $F_j(t,f)$ 为从窗口起点到达该状态的最小近似设备能耗。给定 $t$ 和 $f$，主推理开始时刻为 $s=t-\tau_{k_{i_j},u}(f)$。
+
+在时间网格上枚举 $t$，要求 $s\geq a_{i_j}$ 且 $t+\delta_{\mathrm{post}}\leq\min\{d_{i_j},H\}$。为避免后处理冲突，$t$ 与另一加速器上任一主推理完成时刻之差的绝对值不得小于 $\delta_{\mathrm{post}}$。同一加速器上任一主推理时长均不小于 $\delta_{\mathrm{post}}$，故相邻请求自动满足这项间隔要求。
+
+\textbf{（2）转移代价与递推}\quad 为避免将温度作为额外的状态变量，本文沿用初始方案的温度轨迹估算各段能耗。将功耗事件时刻的温差 $T_u-T_{\mathrm{ref}}$ 线性插值到时间网格，以梯形法计算从零时刻到 $t$ 的累计温差积分 $I_u(t)$。记 $m$ 为空闲状态或第 $k$ 类请求的主推理状态。按表\ref{tab:mp-accelerator-power-states}取相应的参考功耗和经校准的温度系数，则区间 $[a,b)$ 的近似能耗为
+\begin{equation}
+  E_m(a,b;f)=P_{u,m}^{\mathrm{ref}}(f)(b-a)+\beta_{u,m}(f)[I_u(b)-I_u(a)].
+  \label{eq:mp-dp-interval-energy}
+\end{equation}
+
+如图\ref{fig:mp-dp-transition-timing}所示，若前一请求以频率 $f'$ 在 $t'$ 完成主推理，需满足 $t'+\sigma\leq s$，其中 $\sigma=t_{\mathrm{sw}}(f',f)$。从 $t'$ 到 $s$ 按原频率计入空闲能耗，切换期间另计增量能耗。
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.96\linewidth]{assets/ch03/ch03_dp_transition_timing.pdf}
+  \bicaption{动态规划中相邻请求的时序与能耗组成}{Timing and energy components of consecutive requests in dynamic programming}
+  \label{fig:mp-dp-transition-timing}
+\end{figure}
+
+到达同一状态的路径具有相同的后续可行选择和近似代价，故只需保留累计代价最小的路径。令 $F_0(0,f_u^{(0)})=0$，其余初始状态及不可达状态的代价为正无穷。由此得到
+\begin{equation}
+  \begin{aligned}
+    F_j(t,f)={}&E_{k_{i_j}}(s,t;f)\\
+      &+\min_{\substack{f'\in\mathcal F_u,\ t'\\t'+\sigma\leq s}}
+      \left\{F_{j-1}(t',f')+E_{\mathrm{idle}}(t',s;f')+\Delta P_{\mathrm{sw}}\sigma\right\}.
+  \end{aligned}
+  \label{eq:mp-dp-energy-recurrence}
+\end{equation}
+
+记 $A_f(t)=E_{\mathrm{idle}}(0,t;f)$，则上式的空闲能耗为 $A_{f'}(s)-A_{f'}(t')$。对每档 $f'$，按时间递增顺序记录 $F_{j-1}(t',f')-A_{f'}(t')$ 的前缀最小值及其位置。转移时只需查询截至 $s-\sigma$ 的最小值，就能保留全部可行前驱中的最优者。最后在 $F_{n_u}(t,f)$ 上加计尾段空闲能耗 $A_f(H)-A_f(t)$，从总代价最小的状态回溯。
+
+\textbf{（3）两台设备的求解次序}\quad 先固定 NPU 时序求解 GPU，再按 GPU 的新完成时刻更新后处理占用表，求解 NPU。若某台设备未分配到请求，则跳过该设备。两次求解共用初始方案的温度轨迹。上述最优性仅适用于另一设备时序和参考温度轨迹给定时的单设备离散子问题。再按第\ref{subsec:mp-schedule-evaluation}节重新检验时序，计算调整后的系统总能耗并检验连续温度约束。

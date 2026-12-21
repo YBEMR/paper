@@ -2,9 +2,9 @@
 
 ## 正式算法版本准入（第三章）
 
-- 第三章现行正式算法为 X1 平台的 MixedPrefix，默认配置为 `MixedPrefix384`，冻结提交为 `246cef9c7ebadcd0aeee233d8bfdf32cb7c381f5`。入口、对照配置、证据和被替代版本统一读取 [FORMAL_ALGORITHMS.md](FORMAL_ALGORITHMS.md) 与 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json)。
-- 正式实验前，按登记固定算法、执行提交、输入与预算，运行 `research/formal_algorithm_registry/check_ch3.py` 核对静态身份，并另行核对实际调用和运行证据。绘图及论文引用复用已登记的冻结证据，逐项核对其来源与比较口径。配置或来源不一致时停止。
-- 显式 `--map-rule MixedPrefix` 用于 1,536 次检查的同结构对照。原 `ch3-direct-thermal-v1` 已归档，复现时须显式选择旧算法及入口并标注用途。旧统一比较的 A/B、`Ch3-20` 和 `Ch3-60` 按其原批次说明解释。
+- 第三章现行正式算法为 X1 平台的 MixedPrefix 精简版 Exact（登记 ID `MixedPrefixExact`），固定提交为 `918a0f0c99a3547c71da99d31889cee1aacfe87c`。独立运行入口为 `research/x1_ch3_simplified_candidate_20261217/localstudy/src/standalone.py`，正文实验补测固定在 `4fec731fb28861ee8b3d5000379eb3046159be40`。先读根目录 [FORMAL_ALGORITHMS.md](FORMAL_ALGORITHMS.md) 和 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json)，以现行登记而非带日期的历史报告为准；论文正文始终以 main 分支的 thesis 工程为准。
+- 正式实验前，按登记固定算法、执行提交、输入与预算，运行 `research/formal_algorithm_registry/check_ch3.py` 核对静态身份（默认 Exact，先按复现说明准备固定 Core 依赖），并另行核对实际调用和运行证据。绘图及论文引用复用登记的 Exact 归档与补测，逐项核对来源与比较口径。配置或来源不一致时停止。
+- 12 月 8 日冻结版 MixedPrefix384（`246cef9c7ebadcd0aeee233d8bfdf32cb7c381f5`）、12 月 14 日 Core（`1e9231485906af8860b72158d0994e4cb42b14a8`）及原 `ch3-direct-thermal-v1` 保留历史用途。旧版复现须明确选择原版本及入口并标注用途，不把旧 `--map-rule MixedPrefix` 用于 Exact。第四章旧统一比较的 A/B、`Ch3-20` 和 `Ch3-60` 按其原批次说明解释，不替换为 Exact。
 - 新批次在独立分支或工作区实施。正式版变更须由用户确认，登记时保留旧选择与替代关系。正在运行的批次先核查其证据。
 
 ## 版本提交与远程推送授权

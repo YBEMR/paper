@@ -1,6 +1,7 @@
 """Check the static identity of a registered Chapter 3 checkout without running it."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -30,6 +31,40 @@ def check_profile(checkout, config):
     for key, value in expected.items():
         if profile.get(key) != value:
             raise SystemExit(f"BLOCKED: frozen profile disagrees with registry: {key}")
+
+
+def check_exact_dependencies(checkout, config, entry):
+    """Check the prepared copies against the manifest pinned by source_blobs."""
+    upstream = entry["upstream"]
+    prepared = checkout / upstream["prepared_directory"]
+    manifest = checkout / upstream["manifest"]
+    rows = manifest.read_text(encoding="utf-8").splitlines()
+    if not rows:
+        raise SystemExit("BLOCKED: empty upstream manifest")
+    seen = set()
+    for line in rows:
+        expected, rel = line.split("  ", 1)
+        path = Path(rel)
+        if path.is_absolute() or ".." in path.parts or rel in seen:
+            raise SystemExit(f"BLOCKED: invalid upstream manifest path: {rel}")
+        seen.add(rel)
+        actual = hashlib.sha256((prepared / path).read_bytes()).hexdigest()
+        if actual != expected:
+            raise SystemExit(f"BLOCKED: prepared upstream dependency mismatch: {rel}")
+
+    profile = json.loads((checkout / upstream["profile"]).read_text(encoding="utf-8"))
+    expected_profile = {
+        "capacities_ticks": config["capacities_ticks"],
+        "max_checks": config["max_timing_checks"],
+        "search_limit_s": config["search_limit_s"],
+        "max_construct_seeds": config["max_construct_seeds"],
+        "max_joint_mappings": config["max_joint_mappings"],
+        "recipes_per_clock_pair": config["recipes_per_clock_pair"],
+    }
+    for key, value in expected_profile.items():
+        if profile.get(key) != value:
+            raise SystemExit(f"BLOCKED: Exact upstream profile disagrees with registry: {key}")
+    return len(seen)
 
 
 def main():
@@ -71,7 +106,10 @@ def main():
         actual = git(checkout, "hash-object", "--no-filters", "--", rel)
         if committed != expected or actual != expected:
             raise SystemExit(f"BLOCKED: source mismatch: {rel}")
-    if config is official:
+    prepared_count = None
+    if "upstream" in entry:
+        prepared_count = check_exact_dependencies(checkout, config, entry)
+    elif "frozen_profile" in config:
         check_profile(checkout, config)
 
     result = {
@@ -88,9 +126,14 @@ def main():
         "checked_files": len(hashes),
         "runtime_binding_and_admission": "REQUIRED_SEPARATELY",
     }
-    if config is official:
+    if "cli_args" in entry:
         result["cli_args"] = entry["cli_args"]
+    if "max_timing_checks" in config:
         result["max_timing_checks"] = entry.get("max_timing_checks", config["max_timing_checks"])
+    if prepared_count is not None:
+        result["upstream_commit"] = entry["upstream"]["commit"]
+        result["checked_prepared_dependencies"] = prepared_count
+        result["arm_is_cli_option"] = entry["arm_is_cli_option"]
     print(json.dumps(result, ensure_ascii=False))
 
 

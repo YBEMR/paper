@@ -2,6 +2,159 @@
 
 第 3 章 连续热约束下的多场景异构推理节能调度
 
+          算法 3-1 热感知多场景联合调度算法 MixedPrefix
+输入： 请求释放序列、平台参数、初始运行状态、温度上限 𝑇max 及搜索控制参数
+输出： 已找到的可行方案中系统总能耗最低者 𝒙 out ，或相应求解状态
+ 1 若入口热历史无效，则返回相应输入状态
+ 2 对两类任务检验容量松弛，若不可行且有整数加权容量不足的证据，则返回已证不可行
+ 3 for 各场景 𝑠 do
+ 4     对每种频率组合，按式(3-32)枚举配额，合并各档能耗代表与全局低负载代表
+ 5     交织分配并检验局部时序，按参考系统能耗保留代表配置
+ 6     汇总各频率组合的局部配置，组成 M 𝑠
+ 7     若 𝑆 ≥ 3，则按频率组合、分类配额及请求的执行设备与频率序列对 M 𝑠 去重
+ 8 end for
+ 9 初始化仅含空组合的候选集合，累计分数置零
+10 for 𝑠 = 1, . . . , 𝑆 do
+11     计算 M 𝑠 中各配置的评分
+12     将候选与各配置拼接并累加评分，按分数升序优先保留不同映射，再补足至多 𝑊 项
+13 end for
+14 依次考察至多 𝑁chk 个完整组合，去重后收集至多 𝑁pool 个时序可行方案
+15 优先选取不同映射，再按原次序补足至多 𝑁init 项，组成 Xinit
+16 按第3.3.3节评价 Xinit 中的方案，Xsafe ← 通过连续温度检验的初始方案集合
+17 if Xsafe ≠ ∅ then
+18     查表计算式(3-37)，按分数升序选取至多 𝑁opt 种映射的首个方案，组成 Lopt
+19 else if Xinit ≠ ∅ then
+20     Lopt ← 从已评价方案中按采样峰温、系统总能耗升序选取设备映射不同的方案
+21 else
+22     Lopt ← ∅
+23 end if
+24 for 𝒙 ∈ Lopt （按筛选次序，至多 𝑁opt 项） do
+25     若搜索时间或不同方案的完整电热评价次数已达上限，则退出循环
+26     固定设备映射和设备内执行顺序，依次优化 GPU 和 NPU 的频率与时序，得到 𝒙 0
+27     若 𝒙 0 通过第3.3.3节的时序与连续温度检验，则 Xsafe ← Xsafe ∪ {𝒙 0 }
+28 end for
+29 if Xsafe ≠ ∅ then
+30     return Xsafe 中系统总能耗最低的方案 𝒙 out
+31 end if
+32 若必须分配至同一加速器的请求造成区间超载，则返回已证不可行
+33 return 给定预算内未找到可行方案
+
+
+  两个阶段中通过时序和连续温度检验的方案构成集合 Xsafe 。相同方案的电热
+评价结果可直接复用。若 Xsafe ≠ ∅，则最终调度方案为
+
+                   𝒙 out ∈ arg min 𝐸 sys (𝒙).        (3-40)
+                             𝒙∈Xsafe
+
+  式(3-40)的选择范围限于两个阶段已找到的可行方案。由于可行的初始方案直
+接参与最终比较，只要第一阶段已获得可行方案，最终能耗就不会高于其中的最
+
+
+                               49
+
+===== PDF 第 62 页 =====
+
+重庆邮电大学硕士学位论文
+
+低值。若未获得可行方案，则报告相应的求解状态。
+
+3.4.5 算法复杂度分析
+   对给定频率组合，记第 𝑘 类任务在截止时间约束下的配额取值数为 𝑅 𝑘 = 𝑞 max
+                                           𝑘   −
+𝑞 min
+  𝑘   + 1。全部配额向量数 𝑄 及前 𝐾 − 1 类配额的组合数 𝑄 − 分别为
+
+                       Ö
+                       𝐾                        Ö
+                                                𝐾−1
+                  𝑄=         𝑅𝑘 ,        𝑄− =         𝑅𝑘 .              (3-41)
+                       𝑘=1                      𝑘=1
+
+   每固定一组前 𝐾 − 1 类配额，按式(3-32)计算末类配额区间。记各区间内的整数
+总数为 𝑄 legal 。当类别数、负载档数和每档保留数量固定时，每个配额只需常数次
+比较和更新。确定配额上下限后，一次枚举和合并的时间复杂度为 𝑂 (𝑄 − + 𝑄 legal )，
+最坏为 𝑂 (𝑄)，辅助空间为 𝑂 (1)。
+                                                             Í
+   设场景 𝑠 含 𝑛 𝑠 个请求，保留 𝑚 𝑠 = |M 𝑠 | 个局部配置，令 𝑀 =                   𝑠 𝑚 𝑠 。记第 𝑠 层
+实际生成的组合数为 𝐵 𝑠 ，则 𝐵1 = 𝑚 1 且 𝐵 𝑠 ≤ 𝑊𝑚 𝑠 。热网络维数固定时，计算局部
+                                 Í
+评分并按设备映射为各配置分配编号共需 𝑂 ( 𝑠 (𝐾 + 𝑛 𝑠 )𝑚 𝑠 ) 的时间。这里将已有的
+请求分配序列视为输入，用散列表识别相同序列，按平均查找开销计。
+    每个部分组合保存累计分数、配置序号及对应的映射编号。构造或比较长度
+                                     Í
+为 𝑠 的序列至多需要 𝑂 (𝑠) 的时间，因此逐层扩展和排序共需 𝑂 ( 𝑠 𝑠𝐵 𝑠 log(𝐵 𝑠 + 1))
+的时间。仅保存相邻两层的组合，连同评分和编号，辅助空间为 𝑂 (𝑀 + max𝑠 𝑠𝐵 𝑠 )。
+以上估计将映射编号按固定字长处理，若直接存储逐请求的位向量，还需计入位
+向量的存储与比较开销。
+   记调度窗口内的网格点数为 𝑁 𝐻 = 𝐻/Δ𝑡 + 1，单个请求的最大相对截止时间对
+应的网格长度为 𝑊𝑑 。计入后处理占用表的初始化和发生冲突时的逐网格顺延，构
+造一次完整时序需 𝑂 (𝑁 𝐻 + 𝑛(𝑊𝑑 + 1)) 的时间。局部调度配置构造还需分别对各配
+额与相位组合执行模板内的时序检验。
+   任务类别、设备档位和时间网格给定时，节能量表可在各方案之间复用。对每
+个初始方案，按请求查表并累加的时间复杂度为 𝑂 (𝑛)。
+   对每个待优化方案，预先计算累计温差积分和后处理可用时段均需 𝑂 (𝑁 𝐻 )
+的时间和空间。设加速器 𝑢 上的请求数为 𝑛𝑢 ，可选频率数为 𝑀𝑢 ，每个请求的主
+推理完成时间窗至多覆盖 𝑊𝑢 个网格点。利用前缀最小值后，单加速器动态规划
+的时间复杂度由 𝑂 (𝑛𝑢 𝑊𝑢2 𝑀𝑢2 ) 降至 𝑂 (𝑛𝑢 𝑊𝑢 𝑀𝑢2 )。按执行时刻整理设备内顺序另需
+𝑂 (𝑛𝑢 log(𝑛𝑢 + 1)) 的时间。两台加速器依次求解，可复用回溯表。
+   记一次完整电热评价涉及的功耗事件区间数为 𝑁evt ，细分生成的子区间数
+为 𝑁sub 。热网络维数固定时，事件排序、状态传播和区间检验的时间开销合计
+
+
+                                    50
+
+===== PDF 第 63 页 =====
+
+第 3 章 连续热约束下的多场景异构推理节能调度
+
+为 𝑂 (𝑛 log(𝑛 + 1) + 𝑁evt + 𝑁sub )。事件轨迹和区间转移矩阵所需的存储空间至多随
+事件数线性增长，细分时还需保存递归路径。表3-2汇总了配额筛选、跨场景组合
+搜索及单加速器动态规划的计算复杂度。
+
+                      表 3-2 算法主要环节的计算复杂度
+        Table 3-2 Computational complexity of the main algorithmic steps
+
+
+主要环节                              时间复杂度                             辅助空间复杂度
+
+配额枚举与合并                           𝑂 (𝑄 − + 𝑄 legal )                𝑂 (1)
+                                       Í
+局部配置评分与映射编码                       𝑂(       𝑠 (𝐾 + 𝑛 𝑠 )𝑚 𝑠 )        𝑂 (𝑀)
+                                       Í
+逐层组合与筛选                           𝑂(       𝑠 𝑠𝐵 𝑠 log(𝐵 𝑠 + 1))     𝑂 (max𝑠 𝑠𝐵 𝑠 )
+
+单加速器动态规划                          𝑂 (𝑛𝑢𝑊𝑢 𝑀𝑢2 )                     𝑂 (𝑛𝑢𝑊𝑢 𝑀𝑢 )
+
+
+
+3.5 仿真实验与结果分析
+   本节先考察不同任务需求和初始热状态下的调度可行性，再比较各方法在相
+同工况下的系统总能耗。结合三种代表性任务流，进一步分析分类配额、跨场景组
+合搜索和细粒度频率与时序优化的作用及求解开销。
+
+3.5.1 仿真平台与实验设置
+   根据第3.2节的模型建立端侧异构多核仿真平台。CPU 负责预处理和后处理，
+GPU 和 NPU 分别提供 8 个和 4 个离散频率档位。以 VGG19 和 Inception-ResNet-v2
+构成两类任务的工作负载，在此基础上加入 GoogLeNet 和 ResNet-50，构成四类任
+务的工作负载。仿真平台为各类任务给出在不同加速器和频率下的主推理时长、参
+考功耗及温度相关功耗系数。热网络包含 8 个节点，其中 6 个为温度监测节点。实
+验以整个调度窗口内的系统总能耗为评价指标。下文报告的系统总能耗、节点温
+度和连续温度上界均由电热模型计算。
+   正式对比实验包括 88 个工况。每个任务流含 2、3、4 或 8 个连续场景，单个场
+景持续 5、6 或 8 s，请求总数为 800 至 6400。各工况的相对截止时间为 18 至 40 ms，
+调度窗口末尾预留 35 或 40 ms。初始热状态取空闲热平衡状态或由给定的历史负
+载计算得到。正式对比实验的环境温度为 35 ℃，温度上限为 80 ℃。此外，通过降
+低温限、交替改变负载及单独调整环境温度、各类请求的比例和任务流规模，进
+一步考察约束变化对求解结果的影响。改变环境温度时，功耗参考温度仍固定为
+35 ℃。
+
+
+                                           51
+
+===== PDF 第 64 页 =====
+
+重庆邮电大学硕士学位论文
+
      表3-3列出了仿真和求解所用的主要参数。采用第3.4节所述的联合搜索方法，
 至多评价 20 个初始方案和 4 个优化方案。下文除特别说明的原版本对照外，均采
 用同一精简后的 MixedPrefix 实现及对应实验结果。
@@ -50,11 +203,11 @@ NPU 频率（MHz）                         550、750、1050、1395.2
 间和初始条件等完整输入去重后，127 条记录对应 115 组不同输入。表中按各组实
 验的设计保留重复项。对 121 条可行记录，根据最终调度方案重新划分功耗事件
 
-                                            49
+                                            52
 
-===== PDF 第 62 页 =====
+===== PDF 第 65 页 =====
 
-重庆邮电大学硕士学位论文
+第 3 章 连续热约束下的多场景异构推理节能调度
 
                    表 3-4 各组实验的调度可行性检验结果
          Table 3-4 Scheduling feasibility across the experimental groups
@@ -99,11 +252,11 @@ NPU 频率（MHz）                         550、750、1050、1395.2
 作为对照。采样峰温包含各监测节点在功耗事件时刻及区间细分中点的最高温度。
 
 
-                                       50
+                                       53
 
-===== PDF 第 63 页 =====
+===== PDF 第 66 页 =====
 
-第 3 章 连续热约束下的多场景异构推理节能调度
+重庆邮电大学硕士学位论文
 
 连续温度上界取所有最终通过检验的区间上界中的最大值。模型中的连续峰温介
 于采样峰温与连续温度上界之间。安全余量为温度上限与连续温度上界之差。
@@ -147,11 +300,11 @@ NPU 频率（MHz）                         550、750、1050、1395.2
 方案，使用相同的请求释放序列、初始条件和电热模型进行完整电热评价。对比方
 法保留各自搜索过程中的温度判断，对最终得到的方案再按第3.3.3节的方法独立
 
-                                        51
+                                        54
 
-===== PDF 第 64 页 =====
+===== PDF 第 67 页 =====
 
-重庆邮电大学硕士学位论文
+第 3 章 连续热约束下的多场景异构推理节能调度
 
 复核连续温度约束。
        Zhou 等 [33] 将异构处理器及其频率档位组织为虚拟处理器。本文的适配方法
@@ -198,11 +351,11 @@ Niknafs                     67                   7.505                         6
        如表3-6所示，在 88 个正式对比工况中，MixedPrefix 在 85 个工况下得到可行
 
 
-                                         52
+                                         55
 
-===== PDF 第 65 页 =====
+===== PDF 第 68 页 =====
 
-第 3 章 连续热约束下的多场景异构推理节能调度
+重庆邮电大学硕士学位论文
 
 方案，四种对比方法分别在 77、81、63 和 67 个工况下得到可行方案，这些工况均
 包含在 MixedPrefix 的可行工况中。五种方法均可行的工况共 59 个。在这 59 个工
@@ -243,11 +396,11 @@ struction
 八场景交替任务流含四类任务，任务需求向量 (62, 50, 15, 13) 和 (17, 15, 55, 53) 交
 替出现，相对截止时间为 25 ms。
 
-                                          53
+                                          56
 
-===== PDF 第 66 页 =====
+===== PDF 第 69 页 =====
 
-重庆邮电大学硕士学位论文
+第 3 章 连续热约束下的多场景异构推理节能调度
 
    （1）分类配额的表示规模                  以两场景轻载任务流为例，每个 1 s 的模板包含两
 类请求，数量分别为 44 和 36。给定两个加速器的频率后，在施加时间和负载限制
@@ -289,11 +442,11 @@ Table 3-8 System energy before and after fine-grained frequency and timing optim
     在临界温限附近，设备映射与频率的选择还会影响热约束的满足情况。以表3-
 5所列的持续高负载工况为例，当温限为 49.60 ℃ 时，最终方案的连续温度上界为
 
-                                          54
+                                          57
 
-===== PDF 第 67 页 =====
+===== PDF 第 70 页 =====
 
-第 3 章 连续热约束下的多场景异构推理节能调度
+重庆邮电大学硕士学位论文
 
 49.57668 ℃；将温限降至 49.55 ℃ 后，未获得可行方案。结合表3-8中的能耗变化
 可知，细粒度优化能够在固定设备映射的条件下改善任务的执行状态，但可调整
@@ -335,121 +488,4 @@ Table 3-8 System energy before and after fine-grained frequency and timing optim
 
 
 
-                                      55
-
-===== PDF 第 68 页 =====
-
-重庆邮电大学硕士学位论文
-
-3.6 本章小结
-  本章研究了连续热约束下的多场景异构推理节能调度问题，提出了热感知多
-场景联合调度算法 MixedPrefix。第一阶段通过分类配额缩小任务分配的搜索范围，
-利用初始温度修正的场景平均功耗逐层筛选组合，保留不同的设备映射。第二阶
-段固定设备映射和设备内执行顺序，利用动态规划优化各请求的频率与执行时刻。
-算法从两个阶段通过时序和连续温度检验的方案中选取系统总能耗最低者。
-  在 88 个正式对比工况中，MixedPrefix 在 85 个工况下获得可行方案，另有 2
-个工况的入口热历史无效，1 个工况已证不可行。在五种方法均可行的 59 个工况
-上，MixedPrefix 相对四种独立适配方法的平均节能率为 3.492% 至 19.028%。三种
-代表性任务流在第二阶段分别降低能耗 1.037%、1.800% 和 5.319%，三次求解时间
-的中位数分别为 8.358、11.767 和 11.018 s。下一章将研究如何降低求解开销，以便
-更早获得低能耗可行方案。
-
-
-
-
-                        56
-
-===== PDF 第 69 页 =====
-
-参考文献
-
-
-
-                                          参考文献
-
- [1] Olukotun K, Nayfeh B A, Hammond L, et al. The case for a single-chip multiproces-
-     sor[C]//Proceedings of the Seventh International Conference on Architectural Support for Pro-
-     gramming Languages and Operating Systems. 1996: 2–11. DOI: 10.1145/237090.237140.
-
- [2] Hill M D, Marty M R. Amdahl’s law in the multicore era[J]. Computer, 2008, 41(7): 33–38.
-     DOI: 10.1109/MC.2008.209.
-
- [3] Esmaeilzadeh H, Blem E, St. Amant R, et al. Dark silicon and the end of multicore scal-
-     ing[C]//Proceedings of the 38th Annual International Symposium on Computer Architecture.
-     2011: 365–376. DOI: 10.1145/2000064.2000108.
-
- [4] Hennessy J L, Patterson D A. A new golden age for computer architecture[J]. Communications
-     of the ACM, 2019, 62(2): 48–60. DOI: 10.1145/3282307.
-
- [5] Sze V, Chen Y H, Yang T J, Emer J S. Eﬀicient processing of deep neural networks: A tutorial
-     and survey[J]. Proc. IEEE, 2017, 105(12): 2295–2329. DOI: 10.1109/JPROC.2017.2761740.
-
- [6] Karumbunathan L S. NVIDIA Jetson AGX Orin Series: A giant leap forward for robotics and
-     edge AI applications[R/OL]. Version 1.2, TB_10749-001. NVIDIA, 2022-07[2026-12-07].
-     https://www.nvidia.com/content/dam/en-zz/Solutions/gtcf21/jetson-orin/
-     nvidia-jetson-agx-orin-technical-brief.pdf.
-
- [7] NVIDIA. CUDA C++ Programming Guide[EB/OL]. Version 12.8.1, 2025[2026-12-07].
-     https://docs.nvidia.com/cuda/archive/12.8.1/cuda-c-programming-guide/index.html.
-
- [8] Chen Y H, Emer J, Sze V. Eyeriss: A spatial architecture for energy-eﬀicient dataflow for convo-
-     lutional neural networks[C]//Proceedings of the 43rd Annual International Symposium on Com-
-     puter Architecture. 2016: 367–379. DOI: 10.1109/ISCA.2016.40.
-
- [9] Kim J, Ha S. Energy-aware scenario-based mapping of deep learning applications onto heteroge-
-     neous processors under real-time constraints[J]. IEEE Transactions on Computers, 2023, 72(6):
-     1666–1680. DOI: 10.1109/TC.2022.3218991.
-
-[10] Huang W, Stan M R, Skadron K, et al. Compact thermal modeling for temperature-aware de-
-     sign[C]//Proceedings of the 41st Design Automation Conference. 2004: 878–883.
-
-
-
-                                                   57
-
-===== PDF 第 70 页 =====
-
-重庆邮电大学硕士学位论文
-
-[11] Buttazzo G. Hard real-time computing systems: Predictable scheduling algorithms and applica-
-     tions[M]. 4th ed. Cham: Springer, 2024. DOI: 10.1007/978-3-031-45410-3.
-
-[12] Liu C L, Layland J W. Scheduling algorithms for multiprogramming in a hard-real-time envi-
-     ronment[J]. Journal of the ACM, 1973, 20(1): 46–61. DOI: 10.1145/321738.321743.
-
-[13] Baruah S K, Mok A K, Rosier L E. Preemptively scheduling hard-real-time sporadic tasks on
-     one processor[C]//Proceedings of the 11th IEEE Real-Time Systems Symposium. 1990: 182–
-     190. DOI: 10.1109/REAL.1990.128746.
-
-[14] Saifullah A, Ferry D, Li J, et al. Parallel real-time scheduling of DAGs[J]. IEEE Trans. Parallel
-     Distrib. Syst., 2014, 25(12): 3242–3252. DOI: 10.1109/TPDS.2013.2297919.
-
-[15] Chen T, Moreau T, Jiang Z, et al. TVM: An automated end-to-end optimizing compiler for
-     deep learning[C]//13th USENIX Symposium on Operating Systems Design and Implementa-
-     tion. 2018: 578–594. USENIX OSDI.
-
-[16] NVIDIA. Concurrent model execution[EB/OL]. Triton Inference Server 2.64.0[2026-12-07].
-     https://docs.nvidia.com/deeplearning/triton-inference-server/archives/
-     triton-inference-server-2640/user-guide/docs/user_guide/model_execution.html.
-
-[17] Chandrakasan A P, Sheng S, Brodersen R W. Low-power CMOS digital design[J]. IEEE Journal
-     of Solid-State Circuits, 1992, 27(4): 473–484. DOI: 10.1109/4.126534.
-
-[18] Roy K, Mukhopadhyay S, Mahmoodi-Meimand H. Leakage current mechanisms and leakage
-     reduction techniques in deep-submicrometer CMOS circuits[J]. Proc. IEEE, 2003, 91(2): 305–
-     327. DOI: 10.1109/JPROC.2002.808156.
-
-[19] Benini L, Bogliolo A, De Micheli G. A survey of design techniques for system-level dynamic
-     power management[J]. IEEE Trans. Very Large Scale Integr. Syst., 2000, 8(3): 299–316. DOI:
-     10.1109/92.845896.
-
-[20] Le Sueur E, Heiser G. Dynamic voltage and frequency scaling: The laws of diminishing re-
-     turns[C]//Workshop on Power Aware Computing and Systems (HotPower ’10). USENIX Asso-
-     ciation, 2010. USENIX HotPower.
-
-[21] Menon N. Operating performance points (OPP) library[EB/OL]. The Linux Kernel documenta-
-     tion, version 6.12[2026-12-07]. https://docs.kernel.org/6.12/power/opp.html.
-
-
-
-                                                 58
+                                      58

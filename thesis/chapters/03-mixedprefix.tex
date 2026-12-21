@@ -572,21 +572,101 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 上述筛选仅确定各类请求在两个加速器上的分配数量，尚未确定具体请求的执行设备及执行时序。此外，满足配额取值范围和设备负载限制并不意味着所有请求均能够按期完成。因此，还需根据候选配额进行请求分配，并检验所得局部调度配置的时序可行性。
 
-\textbf{（2）按配额交织分配}\quad 相同配额下，改变同类请求的分配位置不影响设备负载，却会改变排队时间。为减少同类请求在同一设备上的集中排队，本文按配额比例交织分配。对第 $k$ 类的 $n_k>0$ 个请求，按释放顺序从 $0$ 开始编号。令计数器初值为相位 $\phi_k$。每读入一个请求，计数器增加 $q_k$。若达到或超过 $n_k$，则分给 NPU 并从计数器中扣除 $n_k$，否则分给 GPU。等价地，编号为 $j$ 的请求分给 NPU 当且仅当
+\textbf{（2）按配额交织分配}\quad 分类配额确定了各类请求在两个加速器上的分配数量，但尚未确定各请求的执行设备。在相同配额下，不同的请求分配方式虽然具有相同的设备负载和参考增量能耗，却可能产生不同的排队等待时间。为减少同类请求在同一加速器上的集中排队，本文按照配额比例对请求进行交织分配，并通过改变交织相位构造不同的设备映射。
+
+\textbf{1）按配额比例的交织分配规则}
+
+对于第 $k$ 类任务，当 $n_k>0$ 时，按请求释放顺序将其编号为 $j=0,1,\ldots,n_k-1$。设交织计数器的初值为相位 $\phi_k$，满足
+\[
+  \phi_k\in\{0,1,\ldots,n_k-1\}.
+\]
+每处理一个请求，计数器增加 $q_k$。若计数器达到或超过 $n_k$，则将当前请求分配至 NPU，并从计数器中扣除 $n_k$；否则，将当前请求分配至 GPU。
+
+记第 $k$ 类中编号为 $j$ 的请求分配至 NPU 的指示变量为 $b_{k,j}$，则上述交织分配规则可等价表示为
 \begin{equation}
-  \big((j+1)q_k+\phi_k\big)\bmod n_k<q_k,\qquad 0\le j<n_k.
+  b_{k,j}=
+  \begin{cases}
+    1,&\big((j+1)q_k+\phi_k\big)\bmod n_k<q_k,\\
+    0,&\text{其他},
+  \end{cases}
   \label{eq:mp-quota-interleaved-assignment}
 \end{equation}
+其中，$b_{k,j}=1$ 表示该请求分配至 NPU，$b_{k,j}=0$ 表示该请求分配至 GPU。
 
-考察任意连续的 $m$ 个同类请求。设其中 $h$ 个请求分给 NPU，分配前后的计数器值分别为 $a$ 和 $b$，则 $b=a+mq_k-hn_k$。由于 $0\le a,b<n_k$，有 $|h-mq_k/n_k|<1$。遍历整个模板后，计数器回到初值，恰有 $q_k$ 个请求分给 NPU。
+该分配方式沿请求释放顺序逐步确定各请求的执行设备，使分配至两个加速器的同类请求按照配额比例交织分布。
 
-将奇数编号和偶数编号的任务类别分为两组。每组独立选择零相位或半相位，即 $\phi_k=0$ 或 $\phi_k=\lfloor n_k/2\rfloor$，共得到四种组合。以 $n_k=8$、$q_k=3$ 为例，图\ref{fig:mp-interleaved-assignment}给出了两种相位的分配结果。两种方式均保持每类请求的分配数量不变，但改变了各设备所接收请求的先后位置。
-\begin{figure}[!htb]
+\textbf{2）交织分配的配额保持与均匀性}
+
+记处理第 $k$ 类中编号为 $j$ 的请求之前的计数器值为 $\eta_{k,j}$，其初值为 $\eta_{k,0}=\phi_k$。根据上述分配规则，计数器的更新过程可表示为
+\[
+  \eta_{k,j+1}=\eta_{k,j}+q_k-n_kb_{k,j},
+\]
+且始终满足
+\[
+  0\leq\eta_{k,j}<n_k.
+\]
+
+考察第 $k$ 类中从编号 $p$ 开始的连续 $m$ 个请求，其中 $0\leq p<n_k$，$1\leq m\leq n_k-p$。记该序列中分配至 NPU 的请求数量为
+\[
+  h_k(p,m)=\sum_{j=p}^{p+m-1}b_{k,j}.
+\]
+
+根据计数器的更新关系，有
+\[
+  \eta_{k,p+m}=\eta_{k,p}+mq_k-n_kh_k(p,m).
+\]
+
+整理得
+\[
+  \left|h_k(p,m)-\frac{mq_k}{n_k}\right|
+  =\frac{|\eta_{k,p}-\eta_{k,p+m}|}{n_k}<1.
+\]
+
+上述结果表明，在任意连续的同类请求序列中，实际分配至 NPU 的请求数量与按配额比例计算的请求数量之差小于 1，使不同设备所接收的同类请求在释放序列中保持相对均匀的分布。
+
+进一步取 $p=0$、$m=n_k$，由于 $h_k(0,n_k)$ 和 $q_k$ 均为整数，可得
+\[
+  h_k(0,n_k)=q_k.
+\]
+
+因此，交织分配能够严格满足分类配额要求，且上述性质与计数器初值 $\phi_k$ 无关。改变交织相位仅会改变同类请求的分配位置，而不会改变各加速器所分配的请求数量。
+
+\textbf{3）交织相位组合的确定}
+
+由于不同交织相位对应的设备映射可能具有不同的排队等待时间，本文对每类任务考虑零相位和半相位两种取值，即
+\[
+  \phi_k\in\left\{0,\left\lfloor\frac{n_k}{2}\right\rfloor\right\}.
+\]
+
+以第 $k$ 类任务为例，取 $n_k=8$、$q_k=3$，两种相位下的交织分配结果如图\ref{fig:mp-interleaved-assignment}所示。
+\begin{figure}[H]
   \centering
   \includegraphics[width=.88\linewidth]{assets/ch03/ch03_interleaved_assignment.pdf}
-  \bicaption{同类请求在不同相位下的交织分配}{Interleaved assignment of requests with different phases}
+  \bicaption{基于分类配额的交织分配示意图}{Illustration of quota-based interleaved assignment}
   \label{fig:mp-interleaved-assignment}
 \end{figure}
+
+图\ref{fig:mp-interleaved-assignment}中，采用零相位时，分配至 NPU 的请求编号为 $\{2,5,7\}$；采用半相位时，分配至 NPU 的请求编号变为 $\{1,3,6\}$。两种分配方式均满足配额要求，但改变了两个加速器接收请求的先后位置，从而为后续时序构造提供不同的设备映射。
+
+若对每类任务独立选择零相位或半相位，则需考察 $2^K$ 种相位组合。为限制局部时序检验的次数，本文按照任务类别编号的奇偶性将其划分为两组，每组独立选择零相位或半相位。设奇数类别组与偶数类别组的相位选择变量分别为 $\alpha_{\mathrm o}$ 和 $\alpha_{\mathrm e}$，满足
+\[
+  (\alpha_{\mathrm o},\alpha_{\mathrm e})\in\{0,1\}^2.
+\]
+
+则第 $k$ 类任务的交织相位为
+\[
+  \phi_k=
+  \begin{cases}
+    \displaystyle\alpha_{\mathrm o}\left\lfloor\frac{n_k}{2}\right\rfloor,
+    &k\text{ 为奇数},\\[6pt]
+    \displaystyle\alpha_{\mathrm e}\left\lfloor\frac{n_k}{2}\right\rfloor,
+    &k\text{ 为偶数}.
+  \end{cases}
+\]
+
+由此，对于每个候选配额，算法共考察四种相位组合，在保持各类请求分配数量不变的前提下构造不同的设备映射。
+
+经过交织分配后，频率组合、分类配额及交织相位共同确定了各请求的执行设备和运行频率。但交织分配尚未考虑具体的资源占用与执行时序，因此仍需对所得局部调度配置进行时序可行性检验。
 
 \textbf{（3）局部时序检验与配置筛选}\quad 频率组合、配额和相位共同确定一个局部配置。先逐一检查所选设备的主推理时长是否超过 $w_i$。通过后，以两台设备各自的最低频率为入口频率，在模板末尾预留收尾时段，并按请求释放顺序构造时序。
 

@@ -410,26 +410,93 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 \subsection{基于分类配额的局部调度配置构造}
 \label{subsec:mp-class-quota-analysis}
 
-在同一场景中，先固定 GPU 和 NPU 的频率 $(f_G,f_N)$。同类请求在同一设备上的主推理时长和参考增量能耗均相同，因此可以先确定每类请求分给两台设备的数量，再安排具体请求。
+对于每个场景，本文依次进行分类配额筛选、按配额交织分配以及局部时序检验与配置筛选，构造供后续多场景联合搜索使用的局部调度配置。
 
-\textbf{（1）分类配额表示与筛选}\quad 在长度为 $T_{\mathrm{tpl}}=1\,\mathrm s$ 的模板内，第 $k$ 类有 $n_k$ 个请求，其中分配给 NPU 的数量记为 $q_k$。从请求 $i$ 的绝对截止时刻减去预处理完成时刻和后处理时长，得到主推理的可用时间 $w_i=\widetilde d_i-\widetilde a_i-\delta_{\mathrm{post}}$。计算 $\widetilde a_i$ 时假定模板起点的预处理资源可用。若两台设备单独执行该请求均会超时，舍弃当前频率组合。否则，第 $k$ 类中只能由 NPU 按期完成的请求数为 $q_k^{\min}$，可由 NPU 按期完成的请求数为 $q_k^{\max}$。
+\textbf{（1）分类配额筛选}\quad 在给定场景及频率组合 $(f_G,f_N)$ 下，同类请求在同一加速器上的主推理时长和参考增量能耗相同。因此，本文首先采用分类配额描述各类请求在两个加速器上的分配数量，并根据请求截止时间和设备负载限制确定配额的搜索范围。在此基础上，通过设置不同的设备负载上限，筛选参考增量能耗较低或最大设备负载较小的代表性配额，为后续局部调度配置的构造提供候选。
 
-记 $n_{k,G}=n_k-q_k$、$n_{k,N}=q_k$，省略频率自变量。对配额向量 $\boldsymbol q=(q_1,\ldots,q_K)$，设备负载和主推理相对同频空闲状态的参考增量能耗分别为
+\textbf{1）分类配额表示与评价}
+
+设场景内任务模板的时长为 $T_{\mathrm{tpl}}$，第 $k$ 类请求的数量为 $n_k$，其中分配至 NPU 的请求数量为 $q_k$。记分类配额向量为
+\[
+  \boldsymbol q=(q_1,q_2,\ldots,q_K),\qquad
+  q_k\in\{0,1,\ldots,n_k\}.
+\]
+
+则第 $k$ 类请求分配至 GPU 和 NPU 的数量分别为
+\[
+  n_{k,G}=n_k-q_k,\qquad n_{k,N}=q_k.
+\]
+
+在给定频率组合下，省略主推理时长及参考功耗增量的频率自变量。对于配额向量 $\boldsymbol q$，加速器 $u$ 的计算负载和两个加速器主推理阶段的参考增量能耗分别为
 \begin{equation}
-  L_u(\boldsymbol q)=\sum_k n_{k,u}\tau_{k,u},\qquad
-  E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q)=\sum_{u\in\{G,N\}}\sum_k n_{k,u}\Delta P_{k,u}\tau_{k,u}.
+  \begin{aligned}
+    L_u(\boldsymbol q)&=\sum_{k=1}^{K}n_{k,u}\tau_{k,u},\\
+    E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q)&=\sum_{u\in\mathcal U}\sum_{k=1}^{K}
+    n_{k,u}\Delta P_{k,u}\tau_{k,u}.
+  \end{aligned}
   \label{eq:mp-quota-device-workload}
 \end{equation}
 
-依次枚举前 $K-1$ 个配额，每个配额均取上下限内的整数。记 $q_K=0$ 时两台设备的负载为 $G_0,N_0$。将一个第 $K$ 类请求改分给 NPU，GPU 负载减少 $\tau_{K,G}$，NPU 负载增加 $\tau_{K,N}$。令 $B$ 为最宽的负载上限，则只需遍历下式中的整数，区间为空时跳过。
+进一步定义最大设备负载为
+\[
+  L(\boldsymbol q)=\max_{u\in\mathcal U}L_u(\boldsymbol q).
+\]
+
+其中，$E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q)$ 用于衡量不同配额下主推理阶段相对于同频空闲状态的参考增量能耗，$L(\boldsymbol q)$ 用于衡量负载较重的加速器所需的计算时间。前者反映配额的节能潜力，后者反映设备的计算负载及剩余时间。两者的最优配额不一定相同，因此本文综合考虑上述两个指标进行配额筛选。
+
+\textbf{2）配额搜索范围的确定}
+
+首先，根据请求截止时间确定各类配额的取值范围。记请求 $i$ 在模板内的预处理完成时刻和绝对截止时刻分别为 $\widetilde a_i$ 和 $\widetilde d_i$，其中预处理完成时刻按模板起点预处理资源可用的条件计算。扣除后处理时长后，请求主推理阶段的可用时间为
+\[
+  w_i=\widetilde d_i-\widetilde a_i-\delta_{\mathrm{post}}.
+\]
+
+若存在请求 $i$ 满足
+\[
+  \min_{u\in\mathcal U}\tau_{k_i,u}>w_i,
+\]
+
+则该请求在两个加速器上均无法按期完成，舍弃当前频率组合。否则，记第 $k$ 类请求的集合为 $\mathcal I_k$，根据各请求在不同加速器上的主推理时长，确定配额的上下限：
+\[
+  \begin{aligned}
+    q_k^{\min}&=\left|\left\{i\in\mathcal I_k:\tau_{k,G}>w_i\right\}\right|,\\
+    q_k^{\max}&=\left|\left\{i\in\mathcal I_k:\tau_{k,N}\leq w_i\right\}\right|.
+  \end{aligned}
+\]
+
+其中，配额下限为只能由 NPU 按期完成的请求数量，配额上限为能够由 NPU 按期完成的请求数量。因此，第 $k$ 类配额须满足
+\[
+  q_k^{\min}\leq q_k\leq q_k^{\max},\qquad q_k\in\mathbb Z.
+\]
+
+上述约束仅考虑单个请求的主推理时长，尚未考虑多个请求在同一加速器上的累计计算负载。为进一步缩小配额搜索范围，本文引入最大设备负载限制
+\[
+  L(\boldsymbol q)\leq B,
+\]
+
+其中，取 $B=T_{\mathrm{tpl}}$ 作为最宽松的负载上限。
+
+枚举前 $K-1$ 类配额，记固定这些配额且令 $q_K=0$ 时，GPU 和 NPU 的计算负载分别为 $G_0$ 和 $N_0$。随着第 $K$ 类配额 $q_K$ 增大，GPU 的计算负载相应减少，NPU 的计算负载相应增加，即
+\[
+  \begin{aligned}
+    L_G(\boldsymbol q)&=G_0-q_K\tau_{K,G},\\
+    L_N(\boldsymbol q)&=N_0+q_K\tau_{K,N}.
+  \end{aligned}
+\]
+
+结合两个加速器的负载限制及第 $K$ 类配额的上下限，可得
 \begin{equation}
-  \max\!\left\{q_K^{\min},\left\lceil\frac{G_0-B}{\tau_{K,G}}\right\rceil\right\}
-  \le q_K\le
-  \min\!\left\{q_K^{\max},\left\lfloor\frac{B-N_0}{\tau_{K,N}}\right\rfloor\right\}.
+  \begin{aligned}
+    \max\!\left\{q_K^{\min},\left\lceil\frac{G_0-B}{\tau_{K,G}}\right\rceil\right\}
+    &\leq q_K\\
+    &\leq\min\!\left\{q_K^{\max},\left\lfloor\frac{B-N_0}{\tau_{K,N}}\right\rfloor\right\}.
+  \end{aligned}
   \label{eq:mp-quota-last-range}
 \end{equation}
 
-记 $L=\max\{L_G,L_N\}$。图\ref{fig:mp-quota-screening}中，配额 $(0,8)$ 使 $L$ 最小，$(7,1)$ 使参考增量能耗最低。收紧负载上限可能排除后者。
+由此，每固定一组前 $K-1$ 类配额，只需枚举上述区间内的整数；若区间为空，则跳过当前组合。
+
+以包含两类请求的场景为例，给定频率组合下的配额搜索空间如图\ref{fig:mp-quota-screening}所示。各类配额的上下限构成二维配额平面的基本取值范围，GPU 和 NPU 的计算负载限制进一步限定了满足筛选条件的配额区域。该区域内的整数点即为满足上述约束的配额。
 
 \begin{figure}[H]
   \centering
@@ -440,9 +507,70 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
   \parbox{.96\linewidth}{\centering\wuhao\setlength{\baselineskip}{13pt}图中采用示意参数，未使用实验平台数据。\par}
 \end{figure}
 
-负载上限依次取模板时长的 $85\%$、$90\%$、$95\%$、$98\%$ 和 $100\%$，即 $B=T_{\mathrm{tpl}}$。将每个配额归入能容纳它的最小一档。各档按 $(E_{\mathrm a}^{\mathrm{ref}},L,\boldsymbol q)$ 的字典序保留前 $R_E$ 项，再从小到大逐档合并，每次只留前 $R_E$ 项并将其加入候选集。档内落选的配额在合并后仍有至少 $R_E$ 项排在它之前，故不会漏掉任一上限下的入选配额。
+由图可知，满足筛选条件的配额在参考增量能耗和最大设备负载方面存在差异。其中，配额 $(7,1)$ 的参考增量能耗最低，而配额 $(0,8)$ 的最大设备负载最小。随着负载上限 $B$ 的减小，满足负载限制的配额区域逐渐缩小，部分参考增量能耗较低但设备负载较大的配额可能被排除。因此，通过调整负载上限，可以获得具有不同能耗和负载特征的候选配额。
 
-例如，若 $L=0.93\,\mathrm s$，则该配额从第三档开始参与能耗比较。另按 $(L,E_{\mathrm a}^{\mathrm{ref}},\boldsymbol q)$ 排序时，收紧上限只会删去末尾的配额，故只需在最宽上限下取一次前 $R_L$ 项。两组结果取并集。两类任务取 $(R_E,R_L)=(3,2)$，四类任务取 $(1,1)$，不足时全部保留。
+\textbf{3）基于多档负载限制的代表配额筛选}
+
+仅以参考增量能耗为依据筛选配额，可能使请求过度集中于能效较高的加速器，压缩该设备的可用时间余量。为兼顾配额的节能潜力与设备负载，本文设置多档负载上限，在不同负载限制下分别筛选参考增量能耗较低的配额，并补充保留最大设备负载较小的配额。
+
+定义负载上限集合为
+\[
+  \mathcal B=\{B_j=\rho_jT_{\mathrm{tpl}}\mid j=1,\ldots,5\},
+\]
+
+其中
+\[
+  (\rho_1,\rho_2,\rho_3,\rho_4,\rho_5)=(0.85,0.90,0.95,0.98,1.00).
+\]
+
+对于每档负载上限 $B_j$，从满足配额取值范围及 $L(\boldsymbol q)\leq B_j$ 的配额中，按照
+\[
+  \left(E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q),L(\boldsymbol q),\boldsymbol q\right)
+\]
+
+的字典序升序选取至多 $R_E$ 个配额。即优先保留参考增量能耗较低的配额，能耗相同时优先保留最大设备负载较小的配额。
+
+同时，在最宽松的负载上限 $B_5$ 下，按照
+\[
+  \left(L(\boldsymbol q),E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q),\boldsymbol q\right)
+\]
+
+的字典序升序选取至多 $R_L$ 个配额，以保留最大设备负载较小的代表性配额。通过上述两种筛选方式，使候选配额兼顾不同负载限制下的节能潜力和设备的可用时间余量。
+
+为避免针对不同负载上限重复枚举，本文在一次配额搜索过程中完成分档筛选。对于按照前述方法枚举得到的任意配额 $\boldsymbol q$，将其归入能够容纳该配额的最小负载档，即
+\[
+  j(\boldsymbol q)=\min\{j\mid L(\boldsymbol q)\leq B_j\}.
+\]
+
+记归入第 $j$ 档的配额集合为 $\mathcal Q_j$，则满足负载上限 $B_j$ 的全部配额由前 $j$ 个档位中的配额共同构成，即
+\[
+  \mathcal Q_{\leq j}=\bigcup_{\ell=1}^{j}\mathcal Q_\ell.
+\]
+
+由于各负载上限依次增大，归入较低负载档的配额同样满足后续各档的负载限制。例如，当 $L(\boldsymbol q)=0.93T_{\mathrm{tpl}}$ 时，该配额归入第三档，并参与第三档至第五档负载上限下的配额筛选。
+
+在枚举过程中，各档仅保留按照能耗优先顺序排列的至多 $R_E$ 个配额。枚举结束后，按照负载上限递增的顺序逐档合并，每次合并后保留排序最靠前的至多 $R_E$ 个配额，并将其加入候选配额集合。
+
+由于在档内被淘汰的配额至少存在 $R_E$ 个排序优于自身的同档配额，而这些配额在后续逐档合并时始终满足相同的负载限制，因此上述方法不会遗漏各负载上限下应保留的能耗优先配额。
+
+对于负载优先的配额筛选，由于收紧负载上限仅会从排序结果的末端排除配额，故只需在枚举过程中维护全局排序最靠前的至多 $R_L$ 个配额，无需针对不同负载上限分别筛选。
+
+记各负载上限下筛选得到的能耗优先配额集合为 $\mathcal Q_{E,j}$，负载优先配额集合为 $\mathcal Q_L$，则最终的候选配额集合为
+\[
+  \mathcal Q_{\mathrm{cand}}=
+  \left(\bigcup_{j=1}^{5}\mathcal Q_{E,j}\right)\cup\mathcal Q_L.
+\]
+
+本文根据场景内任务类别数量设置代表配额的保留数量：
+\[
+  (R_E,R_L)=
+  \begin{cases}
+    (3,2),&K=2,\\
+    (1,1),&K=4.
+  \end{cases}
+\]
+
+上述筛选仅确定各类请求在两个加速器上的分配数量，尚未确定具体请求的执行设备及执行时序。此外，满足配额取值范围和设备负载限制并不意味着所有请求均能够按期完成。因此，还需根据候选配额进行请求分配，并检验所得局部调度配置的时序可行性。
 
 \textbf{（2）按配额交织分配}\quad 相同配额下，改变同类请求的分配位置不影响设备负载，却会改变排队时间。为减少同类请求在同一设备上的集中排队，本文按配额比例交织分配。对第 $k$ 类的 $n_k>0$ 个请求，按释放顺序从 $0$ 开始编号。令计数器初值为相位 $\phi_k$。每读入一个请求，计数器增加 $q_k$。若达到或超过 $n_k$，则分给 NPU 并从计数器中扣除 $n_k$，否则分给 GPU。等价地，编号为 $j$ 的请求分给 NPU 当且仅当
 \begin{equation}

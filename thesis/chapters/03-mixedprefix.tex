@@ -232,13 +232,66 @@ CPU 的运行配置保持不变，但预处理与后处理阶段的执行会使�
 \mathcal V_{\mathrm{obs}}=\{C,G,N,\mathrm{PVA},\mathrm{DRAM},S_2\}.
 \]
 
-\section{问题定义与调度方案评价}
+温度峰值可能出现在功耗事件区间内部。由于区间内任意时刻到较近端点的距离至多为区间长度的一半，可根据温度变化率的上界和端点温度计算整个区间的温度上界。
+
+在功耗事件区间 $[t_\ell,t_{\ell+1}]$ 内，式\eqref{eq:mp-thermal-interval-dynamics}中的 $\boldsymbol A_\ell$ 和 $\boldsymbol a_\ell$ 保持不变。令 $h_\ell=t_{\ell+1}-t_\ell$，以秒为单位。由区间起点的右侧变化率 $\boldsymbol g_\ell=\boldsymbol A_\ell\boldsymbol\theta(t_\ell)+\boldsymbol a_\ell$ 出发，对热状态方程求导，得到区间内的温度变化率
+\begin{equation}
+  \dot{\boldsymbol\theta}(t_\ell+\delta)
+  =\exp(\boldsymbol A_\ell\delta)\boldsymbol g_\ell,
+  \qquad 0\leq\delta<h_\ell .
+  \label{eq:mp-interval-rate-propagation}
+\end{equation}
+
+由矩阵指数的级数展开和无穷范数的次乘性，有
+\[
+  \|\exp(\boldsymbol A_\ell\delta)\|_\infty
+  \leq \sum_{j=0}^{\infty}\frac{\delta^j\|\boldsymbol A_\ell\|_\infty^j}{j!}
+  \leq \exp\!\left(h_\ell\|\boldsymbol A_\ell\|_\infty\right).
+\]
+因此，整个区间内各热节点温度变化率的绝对值均不超过 $D_\ell$，其中
+\begin{equation}
+  D_\ell=\exp\!\left(h_\ell\|\boldsymbol A_\ell\|_\infty\right)
+  \left\|\boldsymbol A_\ell\boldsymbol\theta(t_\ell)+\boldsymbol a_\ell\right\|_\infty .
+  \label{eq:mp-thermal-slope-upper-bound}
+\end{equation}
+
+对区间内任意时刻 $t$，记距其较近的端点时刻为 $t^\ast$。从该端点到 $t$ 对温度变化率积分，得到
+$|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
+由此，所有监测节点在该区间内的温度上界可取为
+\begin{equation}
+  U_\ell=\max_{v\in\mathcal V_{\mathrm{obs}}}
+    \max\{T_v(t_\ell),T_v(t_{\ell+1})\}+\frac{h_\ell}{2}D_\ell .
+  \label{eq:mp-interval-temperature-upper-bound}
+\end{equation}
+
+计算 $D_\ell$ 时计入全部热节点的变化率，取端点最高温度时只需考虑监测节点。给定温度上限 $T_{\max}$，若 $U_\ell\leq T_{\max}$，则区间内所有监测节点均满足温度约束；若端点温度均未超过该上限而 $U_\ell>T_{\max}$，则需进一步检验。
+
+如图\ref{fig:mp-thermal-bound-subdivision}所示，对于尚不能判定的区间，按式\eqref{eq:mp-thermal-energy-transition}计算中点热状态，并分别计算两个子区间的温度上界 $U_{\ell,\mathrm L}$、$U_{\ell,\mathrm R}$，仅对仍无法判定的子区间继续二分。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.96\linewidth]{assets/ch03/ch03_thermal_bound_subdivision.pdf}
+  \bicaption{功耗事件区间内的温度上界及细分检验示意图}{Temperature bounds and interval subdivision}
+  \label{fig:mp-thermal-bound-subdivision}
+\end{figure}
+
+将各监测节点在功耗事件区间端点及细分中点处的最高温度称为采样峰温。细分只改变温度的检验位置，不改变请求的执行时刻。
+
+\section{问题定义与分析}
 \label{sec:mp-problem-formulation}
+
+在多场景异构推理系统中，不同场景下的任务需求不同，同一请求在不同加速器及运行频率下的主推理时长和能耗也存在差异。因此，在满足各请求截止时间和系统连续温度约束的前提下，为最小化调度窗口内的系统总能耗，本文需要确定：
+
+（1）各请求主推理阶段的执行设备；
+
+（2）各请求在所选设备上的运行频率；
+
+（3）各请求主推理阶段的开始时刻。
 
 \subsection{调度变量与时序约束}
 \label{subsec:mp-timing-constraints}
 
-设调度窗口内共有 $n$ 个请求，请求释放序列、加速器初始频率及系统初始热状态已知，各执行资源在窗口起点均可用。预处理顺序已定，后处理在主推理结束时立即开始。因此，对每个请求只需确定主推理所用的加速器 $u_i$、运行频率 $f_i$ 和开始时刻 $s_i$。各请求与所选加速器之间的对应关系称为设备映射。将完整调度方案记为
+设调度窗口内共有 $n$ 个请求，请求释放序列、加速器初始频率及系统初始热状态已知，各执行资源在窗口起点均可用。预处理顺序已定，后处理在主推理结束时立即开始。记请求 $i$ 主推理阶段的执行设备、运行频率和开始时刻分别为 $u_i$、$f_i$ 和 $s_i$。各请求与所选加速器之间的对应关系称为设备映射。将完整调度方案记为
 \begin{equation}
   \boldsymbol x=\bigl((u_i,f_i,s_i)\bigr)_{i=1}^{n}.
   \label{eq:mp-schedule-decision}
@@ -310,114 +363,6 @@ CPU 的运行配置保持不变，但预处理与后处理阶段的执行会使�
   \label{eq:mp-optimization-problem}
 \end{equation}
 
-\subsection{调度方案的可行性检验}
-\label{subsec:mp-schedule-evaluation}
-
-对给定方案，先按式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检查变量取值和执行时序。其中，共享后处理资源的互斥性可通过对全部主推理完成时刻排序、检查相邻时刻的间隔来判断。对通过时序检验的方案，按式\eqref{eq:mp-thermal-energy-transition}依次计算功耗事件区间的末端状态，从而得到系统总能耗和各事件时刻的节点温度。
-
-当温度峰值出现在区间内部时，端点温度可能都低于温限。为检验式\eqref{eq:mp-continuous-temperature}，还需估计区间内温度可能达到的最大值。区间内任意时刻到较近端点的距离至多为区间长度的一半。若能限制这段时间内温度的最大变化幅度，便可由端点温度得到整个区间的温度上界。
-
-在功耗事件区间 $[t_\ell,t_{\ell+1}]$ 内，式\eqref{eq:mp-thermal-interval-dynamics}中的 $\boldsymbol A_\ell$ 和 $\boldsymbol a_\ell$ 保持不变。令 $h_\ell=t_{\ell+1}-t_\ell$，以秒为单位。由区间起点的右侧变化率 $\boldsymbol g_\ell=\boldsymbol A_\ell\boldsymbol\theta(t_\ell)+\boldsymbol a_\ell$ 出发，对热状态方程求导，得到区间内的温度变化率
-\begin{equation}
-  \dot{\boldsymbol\theta}(t_\ell+\delta)
-  =\exp(\boldsymbol A_\ell\delta)\boldsymbol g_\ell,
-  \qquad 0\leq\delta<h_\ell .
-  \label{eq:mp-interval-rate-propagation}
-\end{equation}
-
-由矩阵指数的级数展开和无穷范数的次乘性，有
-\[
-  \|\exp(\boldsymbol A_\ell\delta)\|_\infty
-  \leq \sum_{j=0}^{\infty}\frac{\delta^j\|\boldsymbol A_\ell\|_\infty^j}{j!}
-  \leq \exp\!\left(h_\ell\|\boldsymbol A_\ell\|_\infty\right).
-\]
-因此，整个区间内各热节点温度变化率的绝对值均不超过 $D_\ell$，其中
-\begin{equation}
-  D_\ell=\exp\!\left(h_\ell\|\boldsymbol A_\ell\|_\infty\right)
-  \left\|\boldsymbol A_\ell\boldsymbol\theta(t_\ell)+\boldsymbol a_\ell\right\|_\infty .
-  \label{eq:mp-thermal-slope-upper-bound}
-\end{equation}
-
-对区间内任意时刻 $t$，记距其较近的端点时刻为 $t^\ast$。从该端点到 $t$ 对温度变化率积分，得到
-$|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
-由此，所有监测节点在该区间内的温度上界可取为
-\begin{equation}
-  U_\ell=\max_{v\in\mathcal V_{\mathrm{obs}}}
-    \max\{T_v(t_\ell),T_v(t_{\ell+1})\}+\frac{h_\ell}{2}D_\ell .
-  \label{eq:mp-interval-temperature-upper-bound}
-\end{equation}
-
-计算 $D_\ell$ 时计入全部热节点的变化率，取端点最高温度时只需考虑监测节点。若 $U_\ell\leq T_{\max}$，则区间内所有监测节点均满足温度约束。若端点温度均未超过温限而 $U_\ell>T_{\max}$，则仅凭该上界尚不能判定区间内部是否超温。
-
-如图\ref{fig:mp-thermal-bound-subdivision}所示，对于尚不能判定的区间，按式\eqref{eq:mp-thermal-energy-transition}计算中点热状态，并分别计算两个子区间的温度上界 $U_{\ell,\mathrm L}$、$U_{\ell,\mathrm R}$，仅对仍无法判定的子区间继续二分。
-
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=.96\linewidth]{assets/ch03/ch03_thermal_bound_subdivision.pdf}
-  \bicaption{功耗事件区间内的温度上界及细分检验示意图}{Temperature bounds and interval subdivision}
-  \label{fig:mp-thermal-bound-subdivision}
-\end{figure}
-
-将各监测节点在功耗事件区间端点及细分中点处的最高温度称为采样峰温。为减小舍入误差的影响，区间检验采用数值容差，并对达到最小细分尺度仍不能判定的区间记为数值未决。细分只改变温度的检验位置，不改变请求的执行时刻。方案评价过程如算法\ref{alg:mp-evaluate}所示。
-
-\newfloat{algorithm}{tbp}{loa}[chapter]
-\floatstyle{plaintop}\restylefloat{algorithm}\floatstyle{plain}
-\floatname{algorithm}{算法}
-\renewcommand{\thealgorithm}{\arabic{chapter}-\arabic{algorithm}}
-\captionsetup[algorithm]{labelsep=space}
-
-\begin{algorithm}[H]
-  \caption{调度方案的电热评价与可行性检验}
-  \label{alg:mp-evaluate}
-  \centering\wuhao
-  \begin{minipage}{.97\linewidth}
-    \setlength{\baselineskip}{13.8pt}
-    \renewcommand{\algorithmicrequire}{\textbf{输入：}}
-    \renewcommand{\algorithmicensure}{\textbf{输出：}}
-    \algrenewcommand\alglinenumber[1]{\normalfont #1}
-    \hrule height .8pt
-    \smallskip
-    \begin{algorithmic}
-      \Require 调度方案 $\boldsymbol x$、入口热状态、温限 $T_{\max}$
-      \Ensure 时序与温度检验状态；时序可行时的系统总能耗、温度轨迹、采样峰温及通过检验的温度上界
-    \end{algorithmic}
-    \smallskip
-    \hrule height .45pt
-    \smallskip
-    \begin{algorithmic}[1]
-      \State 按式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检验时序；若失败，则返回时序不可行
-      \State 划分功耗事件区间，按式\eqref{eq:mp-thermal-energy-transition}计算端点状态及系统总能耗
-      \For{各功耗事件区间}
-        \State 按式\eqref{eq:mp-interval-temperature-upper-bound}计算区间温度上界；更新采样峰温
-        \If{采样温度高于温限的幅度大于 $10^{-8}$\,℃}
-          \State 标记超温
-        \ElsIf{温度上界低于温限的幅度不小于 $10^{-7}$\,℃}
-          \State 标记区间通过
-        \ElsIf{区间长度小于 $\Delta t/1024$}
-          \State 标记数值未决
-        \Else
-          \State 计算中点热状态，对两个子区间重复上述检验
-        \EndIf
-      \EndFor
-      \State 汇总区间检验结果、采样峰温及能耗；仅在所有区间通过时判为温度可行
-    \end{algorithmic}
-    \smallskip
-    \hrule height .8pt
-  \end{minipage}
-\end{algorithm}
-
-只有时序检验和所有区间的温度检验均通过时，才将方案计入可行结果。数值未决表示当前精度下尚不能确认该方案满足温度约束，原问题的温度限制仍由式\eqref{eq:mp-continuous-temperature}给出。
-
-若入口热历史已违反温度约束，算法在搜索前报告入口热历史无效。对于有效输入，判定问题不可行需要容量不足或区间超载的证据。
-
-在两类任务的工况中，各请求的相对截止时间相同。算法放宽分配数量的整数限制，逐场景检验两个加速器的计算容量。考虑到请求可跨场景执行，每个加速器的可用时间至多为场景持续时间与相对截止时间之和。
-
-若松弛问题报告不可行，则为两个加速器分别选取非负整数权重。将每个请求在两个加速器上的最短主推理时长分别加权，取二者中的较小值。若这些最小值之和仍超过两个加速器可用时间上限的加权和，即可证明容量不足。
-
-搜索未找到可行方案时，若一组请求的主推理须由同一加速器在某一区间内完成，且最短时长之和超过该区间长度，则可由区间超载证明问题不可行。
-
-对有效输入，若搜索正常结束后既未获得可行方案，也未取得不可行证据，则报告给定预算内未找到可行方案。数值未决、预算耗尽及求解异常均不足以证明原问题不可行。
-
 \subsection{问题分析与求解思路}
 \label{subsec:mp-problem-analysis}
 
@@ -469,7 +414,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
   n_{k,G}=n_k-q_k,\qquad n_{k,N}=q_k.
 \]
 
-例如，模板内两类请求的数量分别为 44 和 36 时，给定频率组合，若逐请求选择加速器，则有 $2^{80}$ 种设备映射；若以分类配额描述请求分配数量，则仅有 $(44+1)(36+1)=1665$ 个整数配额向量（均未考虑截止时间和负载限制）。
+若逐请求选择执行设备，则设备映射具有 $2^{\sum_{k=1}^{K}n_k}$ 种取值组合；采用分类配额描述请求分配数量后，配额向量的取值组合数为 $\prod_{k=1}^{K}(n_k+1)$，从而缩小设备映射的搜索规模。
 
 在给定频率组合下，暂不考虑频率自变量。对于配额向量 $\boldsymbol q$，加速器 $u$ 的计算负载和两个加速器主推理阶段的参考增量能耗分别为
 \begin{equation}
@@ -488,7 +433,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 其中，$L(\boldsymbol q)$ 反映负载较重的加速器所需的计算时间及剩余时间，$E_{\mathrm a}^{\mathrm{ref}}(\boldsymbol q)$ 反映配额的节能潜力。
 
-\textbf{2）配额搜索范围的确定}
+\textbf{2）配额搜索与筛选}
 
 首先，根据请求截止时间确定各类配额的取值范围。记请求 $i$ 在模板内的预处理完成时刻和绝对截止时刻分别为 $\widetilde a_i$ 和 $\widetilde d_i$，其中预处理完成时刻按模板起点预处理资源可用的条件计算。扣除后处理时长后，请求主推理阶段的可用时间为
 \[
@@ -547,7 +492,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 由图可知，使参考增量能耗最低的配额与使最大设备负载最小的配额并不一定相同。若仅以参考增量能耗为依据进行配额筛选，可能使请求过度集中于能效较高的加速器，压缩该设备的可用时间余量。因此，本文设置不同的设备负载上限，在不同负载限制下筛选参考增量能耗较低的代表性配额，并补充保留最大设备负载较小的配额。
 
-在每档负载上限下，保留参考增量能耗最低的至多 $R_E$ 个配额，同时在最宽松的负载限制下保留最大设备负载最小的至多 $R_L$ 个配额。具体负载档及保留数量见表\ref{tab:mp-settings}，筛选过程由算法\ref{alg:mp-local}中的一次枚举、分档保留及逐档合并完成。
+在每档负载上限下，保留参考增量能耗最低的至多 $R_E$ 个配额，同时在最宽松的负载限制下保留最大设备负载最小的至多 $R_L$ 个配额。具体负载档及保留数量见表\ref{tab:mp-settings}。为减少重复搜索，本文通过一次配额枚举、分档保留及逐档合并完成上述筛选。
 
 上述筛选仅确定各类请求在两个加速器上的分配数量，具体请求的执行设备还需通过后续交织分配确定。
 
@@ -617,7 +562,13 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 其中，$P_{\mathrm{sys}}^{\mathrm{ref}}(t;\eta)$ 为配置 $\eta$ 在参考温度下的系统瞬时功耗。与参考增量能耗不同，该能耗还计入加速器空闲、频率切换、CPU 预处理与后处理及其他固定功耗产生的能耗。
 
-对于每种频率组合，保留参考系统能耗较低的配置，汇集各频率组合下保留的配置，得到场景 $s$ 的候选局部配置集合 $\mathcal M_s$。局部配置构造过程如算法\ref{alg:mp-local}所示。
+对于每种频率组合，保留参考系统能耗较低的配置，汇集各频率组合下保留的配置，得到场景 $s$ 的候选局部配置集合 $\mathcal M_s$。综合上述三个步骤，局部调度配置的构造过程如算法\ref{alg:mp-local}所示。
+
+\newfloat{algorithm}{tbp}{loa}[chapter]
+\floatstyle{plaintop}\restylefloat{algorithm}\floatstyle{plain}
+\floatname{algorithm}{算法}
+\renewcommand{\thealgorithm}{\arabic{chapter}-\arabic{algorithm}}
+\captionsetup[algorithm]{labelsep=space}
 
 \begin{algorithm}[H]
   \caption{基于分类配额的局部配置构造}
@@ -660,6 +611,8 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \hrule height .8pt
   \end{minipage}
 \end{algorithm}
+
+算法\ref{alg:mp-local}以频率组合为外层循环，在各频率组合下分别筛选局部调度配置，使后续多场景联合搜索能够同时考虑不同的设备映射与频率组合。
 
 \subsection{基于逐层筛选的多场景联合搜索}
 \label{subsec:mp-cross-scene-combination-search}
@@ -704,7 +657,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
   C(\eta_1,\ldots,\eta_s)=\sum_{j=1}^{s}C_j(\eta_j).
 \]
 
-上述评分用于衡量不同配置组合在统一热状态下的能耗差异，尚未考虑场景之间的实际热状态演化，因此仅作为组合搜索阶段的筛选依据。
+在向下一场景扩展组合时，只需在原累计评分的基础上增加新配置的评分。
 
 \textbf{（2）基于累计评分的逐层筛选}
 
@@ -727,9 +680,51 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 \textbf{（3）完整时序检验与电热评价}
 
-按照累计评分由低到高依次考察完整组合，重新构造整个任务流的执行时序，检验各请求是否满足截止时间约束。从通过时序检验的组合中，兼顾累计评分和设备映射的差异，筛选得到初始调度方案集合 $\mathcal X_{\mathrm{init}}$。
+按照累计评分由低到高依次考察完整组合，重新构造整个任务流的执行时序，按式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检验时序约束。其中，共享后处理资源的互斥性可通过对主推理完成时刻排序、检查相邻时刻的间隔来判断。从通过时序检验的组合中，兼顾累计评分和设备映射的差异，筛选得到初始调度方案集合 $\mathcal X_{\mathrm{init}}$。
 
-采用算法\ref{alg:mp-evaluate}评价 $\mathcal X_{\mathrm{init}}$ 中的方案，得到通过时序和连续温度检验的初始方案集合 $\mathcal X_{\mathrm{safe}}$，并保留已评价方案的能耗与温度信息。联合搜索过程如算法\ref{alg:mp-search}所示，组合扩展与时序检验均受搜索时间限制。
+对初始方案，按式\eqref{eq:mp-thermal-energy-transition}依次计算各功耗事件区间的末端状态，并根据式\eqref{eq:mp-interval-temperature-upper-bound}检验连续温度约束，具体过程如算法\ref{alg:mp-evaluate}所示。
+
+\begin{algorithm}[H]
+  \caption{调度方案的电热评价与可行性检验}
+  \label{alg:mp-evaluate}
+  \centering\wuhao
+  \begin{minipage}{.97\linewidth}
+    \setlength{\baselineskip}{13.8pt}
+    \renewcommand{\algorithmicrequire}{\textbf{输入：}}
+    \renewcommand{\algorithmicensure}{\textbf{输出：}}
+    \algrenewcommand\alglinenumber[1]{\normalfont #1}
+    \hrule height .8pt
+    \smallskip
+    \begin{algorithmic}
+      \Require 调度方案 $\boldsymbol x$、入口热状态、温限 $T_{\max}$
+      \Ensure 时序与温度检验状态；时序可行时的系统总能耗、温度轨迹、采样峰温及通过检验的温度上界
+    \end{algorithmic}
+    \smallskip
+    \hrule height .45pt
+    \smallskip
+    \begin{algorithmic}[1]
+      \State 按式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检验时序；若失败，则返回时序不可行
+      \State 划分功耗事件区间，按式\eqref{eq:mp-thermal-energy-transition}计算端点状态及系统总能耗
+      \For{各功耗事件区间}
+        \State 按式\eqref{eq:mp-interval-temperature-upper-bound}计算区间温度上界；更新采样峰温
+        \If{采样温度高于温限的幅度大于 $10^{-8}$\,℃}
+          \State 标记超温
+        \ElsIf{温度上界低于温限的幅度不小于 $10^{-7}$\,℃}
+          \State 标记区间通过
+        \ElsIf{区间长度小于 $\Delta t/1024$}
+          \State 标记数值未决
+        \Else
+          \State 计算中点热状态，对两个子区间重复上述检验
+        \EndIf
+      \EndFor
+      \State 汇总区间检验结果、采样峰温及能耗；仅在所有区间通过时判为温度可行
+    \end{algorithmic}
+    \smallskip
+    \hrule height .8pt
+  \end{minipage}
+\end{algorithm}
+
+采用上述方法评价 $\mathcal X_{\mathrm{init}}$ 中的方案，得到通过时序和连续温度检验的初始方案集合 $\mathcal X_{\mathrm{safe}}$，并保留已评价方案的能耗与温度信息。联合搜索过程如算法\ref{alg:mp-search}所示，组合扩展与时序检验均受搜索时间限制。
 
 \begin{algorithm}[H]
   \caption{基于逐层筛选的多场景联合搜索}

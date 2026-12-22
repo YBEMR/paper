@@ -700,35 +700,81 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 \subsection{基于动态规划的细粒度频率与时序优化}
 \label{subsec:mp-thermal-aware-dp}
 
-第一阶段的统一频率限制使各请求的运行频率无法随时间余量变化。为进一步降低能耗，第二阶段解除该限制，固定设备映射与设备内执行顺序，联合调整请求的运行频率和执行时刻。
+第一阶段采用场景内同一加速器统一频率的方式，未能充分利用各请求不同的时间余量。为进一步降低系统能耗，本文固定各请求的执行设备及设备内执行顺序，解除统一频率限制，联合优化各请求的运行频率和执行时刻。为降低求解复杂度，本文沿用初始方案的温度轨迹估算设备能耗，并在另一加速器执行时序给定的条件下，采用动态规划依次优化两个加速器。
 
-\textbf{（1）待优化方案筛选}\quad 初始能耗略高的方案可能有更多降频余地。对场景 $s$ 内释放的请求 $i$，后处理结束到截止时刻还剩 $d_i-c_i-\delta_{\mathrm{post}}$。由于场景内重复使用同一模板，按释放场景统计的设备负载比例可直接用 $L_{u_i}(\boldsymbol q_s)/T_{\mathrm{tpl}}$ 表示。用设备空闲比例折减剩余时间，再加上当前主推理时长，得到主推理与切频可用的估计时长
+\textbf{（1）待优化方案筛选}
+
+由于不同初始方案中各请求的时间余量不同，初始能耗较低的方案不一定具有较好的最终节能效果。因此，本文综合考虑初始方案的系统总能耗及其进一步降频的节能潜力，筛选待优化方案。
+
+对于场景 $s$ 内释放的请求 $i$，其后处理完成时刻至截止时刻的剩余时间为 $d_i-c_i-\delta_{\mathrm{post}}$。考虑到同一加速器上的请求可能竞争空闲时间，本文根据设备负载比例折减该剩余时间，得到请求主推理及频率切换的估计可用时长：
 \[
-  \widehat w_i=(c_i-s_i)+\left[1-\frac{L_{u_i}(\boldsymbol q_s)}{T_{\mathrm{tpl}}}\right]
+  \widehat w_i=(c_i-s_i)
+  +\left[1-\frac{L_{u_i}(\boldsymbol q_s)}{T_{\mathrm{tpl}}}\right]
   (d_i-c_i-\delta_{\mathrm{post}}).
 \]
-实际查表时，将该时长向下取整至调度网格。
 
-设第 $k$ 类请求在设备 $u$ 上的当前频率为 $f$，可用时长为 $w$。在同一设备上，先找出切频与主推理总时长不超过 $w$ 的频率，再取参考增量能耗与切换增量能耗之和的最小值。用当前频率的参考增量能耗减去该值，得到预计节能量 $B_{k,u}(f,w)$。保留当前频率也满足时长要求，故预计节能量非负。各档频率和网格时长对应的结果可预先制表。
+对于运行在加速器 $u$ 上的第 $k$ 类请求，在给定当前频率 $f$ 和可用时长 $w$ 的条件下，从满足主推理与频率切换时长限制的频率中，计算参考增量能耗与切换增量能耗之和的最小值。将当前频率下的参考增量能耗减去该最小值，得到预计节能量 $B_{k,u}(f,w)$。
 
-从完整电热评价得到的系统总能耗中减去各请求的预计节能量，得到筛选分数
+由此，从初始方案的系统总能耗中扣除各请求的预计节能量，得到方案筛选评分：
 \begin{equation}
-  \Psi(\boldsymbol x)=E_{\mathrm{sys}}(\boldsymbol x)-\sum_{i=1}^{n} B_{k_i,u_i}(f_i,\widehat w_i).
+  \Psi(\boldsymbol x)=E_{\mathrm{sys}}(\boldsymbol x)
+  -\sum_{i=1}^{n}B_{k_i,u_i}(f_i,\widehat w_i).
   \label{eq:mp-mapping-optimization-priority}
 \end{equation}
-对通过连续温度检验的方案，按 $\Psi$ 从小到大选取至多 $N_{\mathrm{opt}}=4$ 种映射，每种只取首个方案。若时序可行方案均未通过温度检验，则改按采样峰温、系统总能耗依次升序选取。没有时序可行方案时跳过调频。不同请求可能竞争同一段空闲时间，实际节能量须在调频后重新评价。
 
-\textbf{（2）单设备动态规划的状态与可行条件}\quad 设加速器 $u$ 依次执行请求 $i_1,\ldots,i_{n_u}$。以第 $j$ 个请求的主推理完成时刻 $t$ 和频率 $f$ 为状态，记 $F_j(t,f)$ 为从窗口起点到达该状态的最小近似设备能耗。给定 $t$ 和 $f$，主推理开始时刻为 $s=t-\tau_{k_{i_j},u}(f)$。
+对于通过连续温度检验的初始方案，本文依据上述评分选取若干评分较低且设备映射不同的方案进行进一步优化。由于不同请求可能竞争同一段空闲时间，上述预计节能量仅作为方案筛选依据，实际节能效果仍需在优化后重新评价。
 
-在时间网格上枚举 $t$，要求 $s\geq a_{i_j}$ 且 $t+\delta_{\mathrm{post}}\leq\min\{d_{i_j},H\}$。为避免后处理冲突，$t$ 与另一加速器上任一主推理完成时刻之差的绝对值不得小于 $\delta_{\mathrm{post}}$。同一加速器上任一主推理时长均不小于 $\delta_{\mathrm{post}}$，故相邻请求自动满足这项间隔要求。
+\textbf{（2）单设备动态规划的状态与可行条件}
 
-\textbf{（3）转移代价与递推}\quad 为避免将温度作为额外的状态变量，本文沿用初始方案的温度轨迹估算各段能耗。将功耗事件时刻的温差 $T_u-T_{\mathrm{ref}}$ 线性插值到时间网格，以梯形法计算从零时刻到 $t$ 的累计温差积分 $I_u(t)$。记 $m$ 为空闲状态或第 $k$ 类请求的主推理状态。按表\ref{tab:mp-accelerator-power-states}取相应的参考功耗和经校准的温度系数，则区间 $[a,b)$ 的近似能耗为
+设加速器 $u$ 按照给定顺序执行请求
+\[
+  i_1,i_2,\ldots,i_{n_u}.
+\]
+
+以第 $j$ 个请求的主推理完成时刻 $t$ 和运行频率 $f$ 作为动态规划的状态，记 $F_j(t,f)$ 为从调度窗口起点执行至该状态的最小近似设备能耗。
+
+在给定状态 $(t,f)$ 下，请求 $i_j$ 的主推理开始时刻为
+\[
+  s=t-\tau_{k_{i_j},u}(f).
+\]
+
+为满足预处理完成时间及截止时间约束，该状态须满足
+\[
+  \begin{cases}
+    s\geq a_{i_j},\\
+    t+\delta_{\mathrm{post}}\leq\min\{d_{i_j},H\}.
+  \end{cases}
+\]
+
+同时，请求 $i_j$ 的后处理时间区间 $[t,t+\delta_{\mathrm{post}})$ 不得与另一加速器上各请求的后处理时间区间发生冲突。由于同一加速器上各类请求的主推理时长均不小于后处理时长，同一加速器上的相邻请求自然满足后处理资源互斥约束。
+
+由此，在时间网格上枚举主推理完成时刻 $t$ 及运行频率 $f$，即可确定各请求的候选可行状态。相邻请求之间的执行顺序及频率切换约束则在状态转移过程中进行检验。
+
+\textbf{（3）转移代价与动态规划求解}
+
+为避免将温度作为额外的状态变量，本文沿用初始方案的温度轨迹估算动态规划过程中各运行状态的能耗。
+
+记初始方案中加速器 $u$ 的温度轨迹为 $\widehat T_u(t)$，定义累计温差积分为
+\[
+  I_u(t)=\int_0^t
+  \left[\widehat T_u(\xi)-T_{\mathrm{ref}}\right]\,\mathrm d\xi.
+\]
+
+根据前述功耗模型，记 $m$ 为空闲状态或第 $k$ 类请求的主推理状态，则加速器 $u$ 以频率 $f$ 在时间区间 $[a,b)$ 内处于状态 $m$ 时的近似能耗为
 \begin{equation}
-  E_m(a,b;f)=P_{u,m}^{\mathrm{ref}}(f)(b-a)+\beta_{u,m}(f)[I_u(b)-I_u(a)].
+  \begin{aligned}
+    E_m(a,b;f)={}&P_{u,m}^{\mathrm{ref}}(f)(b-a)\\
+    &+\beta_{u,m}(f)[I_u(b)-I_u(a)].
+  \end{aligned}
   \label{eq:mp-dp-interval-energy}
 \end{equation}
 
-如图\ref{fig:mp-dp-transition-timing}所示，若前一请求以频率 $f'$ 在 $t'$ 完成主推理，需满足 $t'+\sigma\leq s$，其中 $\sigma=t_{\mathrm{sw}}(f',f)$。从 $t'$ 到 $s$ 按原频率计入空闲能耗，切换期间另计增量能耗。
+在上述能耗模型下，考虑相邻请求之间的状态转移。设前一请求以频率 $f'$ 在时刻 $t'$ 完成主推理，当前请求以频率 $f$ 在时刻 $s$ 开始主推理，则须满足
+\[
+  t'+t_{\mathrm{sw}}(f',f)\leq s.
+\]
+
+相邻请求之间的时序关系及状态转移对应的能耗组成如图\ref{fig:mp-dp-transition-timing}所示。
 \begin{figure}[H]
   \centering
   \includegraphics[width=.96\linewidth]{assets/ch03/ch03_dp_transition_timing.pdf}
@@ -736,19 +782,50 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
   \label{fig:mp-dp-transition-timing}
 \end{figure}
 
-到达同一状态的路径具有相同的后续可行选择和近似代价，故只需保留累计代价最小的路径。令 $F_0(0,f_u^{(0)})=0$，其余初始状态及不可达状态的代价为正无穷。由此得到
+如图\ref{fig:mp-dp-transition-timing}所示，状态转移的能耗由三个部分组成，即前一请求完成至当前请求开始期间的空闲能耗、频率切换增量能耗以及当前请求的主推理能耗。其中，空闲能耗按照原频率 $f'$ 计算，频率切换期间另计切换增量能耗。
+
+由于设备内执行顺序、另一加速器的执行时序及温度轨迹均已给定，到达同一状态的不同路径具有相同的后续可行选择和近似转移代价，因此仅需保留累计能耗最小的路径。
+
+记频率切换时长为 $\sigma=t_{\mathrm{sw}}(f',f)$，则动态规划的递推关系为
 \begin{equation}
   \begin{aligned}
     F_j(t,f)={}&E_{k_{i_j}}(s,t;f)\\
-      &+\min_{\substack{f'\in\mathcal F_u,\ t'\\t'+\sigma\leq s}}
-      \left\{F_{j-1}(t',f')+E_{\mathrm{idle}}(t',s;f')+\Delta P_{\mathrm{sw}}\sigma\right\}.
+    &+\min_{\substack{f'\in\mathcal F_u,\ t'\\t'+\sigma\leq s}}
+    \big\{F_{j-1}(t',f')\\
+    &\qquad+E_{\mathrm{idle}}(t',s;f')+\Delta P_{\mathrm{sw}}\sigma
+    \big\}.
   \end{aligned}
   \label{eq:mp-dp-energy-recurrence}
 \end{equation}
 
-记 $A_f(t)=E_{\mathrm{idle}}(0,t;f)$，则上式的空闲能耗为 $A_{f'}(s)-A_{f'}(t')$。对每档 $f'$，按时间递增顺序记录 $F_{j-1}(t',f')-A_{f'}(t')$ 的前缀最小值及其位置。转移时只需查询截至 $s-\sigma$ 的最小值，就能保留全部可行前驱中的最优者。最后在 $F_{n_u}(t,f)$ 上加计尾段空闲能耗 $A_f(H)-A_f(t)$，从总代价最小的状态回溯。
+其中，初始状态满足 $F_0(0,f_u^{(0)})=0$，其余初始状态及不可达状态的代价均为正无穷。
 
-\textbf{（4）两台设备的求解次序}\quad 先固定 NPU 时序求解 GPU，再按 GPU 的新完成时刻更新后处理占用表，求解 NPU。若某台设备未分配到请求，则跳过该设备。两次求解共用初始方案的温度轨迹。上述最优性仅适用于另一设备时序和参考温度轨迹给定时的单设备离散子问题。再按第\ref{subsec:mp-schedule-evaluation}节重新检验时序，计算调整后的系统总能耗并检验连续温度约束。
+为减少状态转移过程中对可行前驱状态的重复遍历，定义加速器在频率 $f$ 下的累计空闲能耗为
+\[
+  A_f(t)=E_{\mathrm{idle}}(0,t;f).
+\]
+
+则相邻请求之间的空闲能耗可表示为
+\[
+  E_{\mathrm{idle}}(t',s;f')
+  =A_{f'}(s)-A_{f'}(t').
+\]
+
+因此，对于给定的前一请求运行频率 $f'$，递推过程中与前一请求完成时刻 $t'$ 有关的最小化问题可表示为
+\[
+  \min_{t'\leq s-\sigma}
+  \left\{F_{j-1}(t',f')-A_{f'}(t')\right\}.
+\]
+
+通过按时间顺序预先计算上式的前缀最小值，状态转移时只需查询截至 $s-\sigma$ 的最小值，即可获得相应频率下的最优可行前驱状态。
+
+完成全部请求的状态递推后，计入最后一个请求完成至调度窗口结束期间的空闲能耗，从总代价最小的终止状态进行回溯，得到该加速器上各请求优化后的运行频率及执行时刻。
+
+\textbf{（4）双设备协调优化与重新评价}
+
+对于给定的待优化方案，本文首先固定 NPU 的执行时序，采用上述动态规划方法优化 GPU 上各请求的运行频率及执行时刻；随后根据 GPU 更新后的执行时序确定后处理资源占用情况，并对 NPU 进行优化。两次动态规划均采用初始方案的温度轨迹估算能耗。
+
+上述动态规划的最优性仅适用于另一加速器执行时序及温度轨迹给定条件下的单设备离散优化问题。因此，完成两个加速器的优化后，仍需重新检验完整执行时序，并根据电热耦合模型计算调整后的系统总能耗和连续温度轨迹。
 
 MixedPrefix 的完整求解流程如算法\ref{alg:mp-overall}所示。记第二阶段筛选出的待优化方案按筛选次序组成列表 $\mathcal L_{\mathrm{opt}}$。
 
@@ -816,13 +893,14 @@ MixedPrefix 的完整求解流程如算法\ref{alg:mp-overall}所示。记第二
   \end{minipage}
 \end{algorithm}
 
-两个阶段中通过时序和连续温度检验的方案构成集合 $\mathcal X_{\mathrm{safe}}$。相同方案的电热评价结果可直接复用。若 $\mathcal X_{\mathrm{safe}}\ne\varnothing$，则最终调度方案为
+两个阶段中通过时序和连续温度检验的方案构成集合 $\mathcal X_{\mathrm{safe}}$。若 $\mathcal X_{\mathrm{safe}}\neq\varnothing$，则最终调度方案为
 \begin{equation}
-  \boldsymbol x^{\mathrm{out}}\in\arg\min_{\boldsymbol x\in\mathcal X_{\mathrm{safe}}}E_{\mathrm{sys}}(\boldsymbol x).
+  \boldsymbol x^{\mathrm{out}}
+  \in\arg\min_{\boldsymbol x\in\mathcal X_{\mathrm{safe}}}E_{\mathrm{sys}}(\boldsymbol x).
   \label{eq:mp-best-certified-solution}
 \end{equation}
 
-式\eqref{eq:mp-best-certified-solution}的选择范围限于两个阶段已找到的可行方案。由于可行的初始方案直接参与最终比较，只要第一阶段已获得可行方案，最终能耗就不会高于其中的最低值。若未获得可行方案，则报告相应的求解状态。
+由于可行的初始方案直接参与最终比较，只要第一阶段已获得可行方案，最终调度方案的系统总能耗便不会高于其中的最低值。若未获得可行方案，则报告相应的求解状态。
 
 \subsection{算法复杂度分析}
 \label{subsec:mp-feasibility-and-complexity}

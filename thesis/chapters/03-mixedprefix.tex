@@ -626,31 +626,76 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 \subsection{基于逐层筛选的多场景联合搜索}
 \label{subsec:mp-cross-scene-combination-search}
 
-各场景的局部配置通过时序检验后，还需确定它们在整个任务流中的组合。本文根据各配置的平均功耗构造组合评分，在有限的候选规模内同时考虑评分和设备映射的差异。
+经过局部调度配置构造，已获得各场景的候选调度配置集合 $\mathcal M_s$。由于场景之间存在时序和热状态的耦合，各场景中独立选取的低能耗配置组合后不一定满足完整任务流的时序与温度约束。同时，随着场景数量增加，配置组合的搜索空间迅速扩大。因此，本文根据各局部配置的近似能耗评分进行逐层筛选，并对保留的完整组合进行时序检验与电热评价。
 
-\textbf{（1）局部配置评分}\quad 对局部配置 $\eta_s\in\mathcal M_s$，以 $\rho_{k,u}$ 表示第 $k$ 类任务占用设备 $u$ 的比例，即
+\textbf{（1）局部配置评分}
+
+为避免在组合搜索过程中反复构造完整执行时序并求解电热耦合方程，本文根据各处理单元的平均功耗构造局部配置评分，以快速评价不同配置组合的能耗特性。
+
+对于场景 $s$ 的局部配置 $\eta_s\in\mathcal M_s$，记第 $k$ 类请求在加速器 $u$ 上的计算负载占模板时长的比例为
 \[
-  \rho_{k,u}=n_{k,u}\tau_{k,u}(f_u)/T_{\mathrm{tpl}}.
+  \rho_{k,u}=
+  \frac{n_{k,u}\tau_{k,u}(f_u)}{T_{\mathrm{tpl}}}.
 \]
-以同频空闲功耗为基准，计算平均参考功耗和温度系数
+
+根据各类请求的计算负载比例，得到加速器 $u$ 的平均参考功耗和平均温度系数：
 \begin{equation}
   \begin{aligned}
-  \bar P_u^{\mathrm{ref}}&=P_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^K\rho_{k,u}\Delta P_{k,u}(f_u),\\
-  \bar\beta_u&=\beta_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^K\rho_{k,u}[\beta_{k,u}^{\mathrm{act}}(f_u)-\beta_u^{\mathrm{idle}}(f_u)].
+    \bar P_u^{\mathrm{ref}}
+    &=P_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^{K}\rho_{k,u}\Delta P_{k,u}(f_u),\\
+    \bar\beta_u
+    &=\beta_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^{K}\rho_{k,u}
+    \left[\beta_{k,u}^{\mathrm{act}}(f_u)-\beta_{k,u}^{\mathrm{idle}}(f_u)\right].
   \end{aligned}
   \label{eq:mp-scene-average-accelerator-power}
 \end{equation}
-将模板内全部请求的预处理和后处理增量能耗之和除以模板时长，再加上 CPU 基础功耗，得到 CPU 的平均参考功耗。其余参数沿用第\ref{subsec:mp-power-model}节的设定。将各节点的平均参考功耗及校准后的温度系数组成向量，按整条任务流的初始温差 $\boldsymbol\theta(0)$ 计算评分
+
+类似地，根据模板内预处理和后处理的增量能耗计算 CPU 的平均参考功耗，其余参数沿用前述功耗模型的设定。
+
+将各节点的平均参考功耗及校准后的温度系数分别组成向量 $\bar{\boldsymbol p}_s^{\mathrm{ref}}$ 和 $\bar{\boldsymbol\beta}_s$，统一采用任务流的初始温差 $\boldsymbol\theta(0)$ 计算局部配置的近似能耗评分：
 \begin{equation}
-  C_s(\eta_s)=T_{\mathrm{sc}}\left[\boldsymbol 1^{\mathsf T}\bar{\boldsymbol p}^{\mathrm{ref}}_s+
-  \bar{\boldsymbol\beta}_s^{\mathsf T}\boldsymbol\theta(0)+P_{\mathrm{ext}}\right].
+  C_s(\eta_s)=T_{\mathrm{sc}}\left[
+  \boldsymbol 1^{\mathsf T}\bar{\boldsymbol p}_s^{\mathrm{ref}}
+  +\bar{\boldsymbol\beta}_s^{\mathsf T}\boldsymbol\theta(0)+P_{\mathrm{ext}}
+  \right].
   \label{eq:mp-scene-static-score}
 \end{equation}
-同一配置只需评分一次，部分组合的评分为已选场景评分之和。评分反映初始热状态下的能耗差异，不随场景推进更新温度。组合的真实能耗及温度约束在完整时序确定后按第\ref{subsec:mp-schedule-evaluation}节评价。
 
-\textbf{（2）逐层保留候选组合}\quad 由各场景的局部配置集合 $\mathcal M_s$ 构造候选组合。对于 $S\geq 3$ 的任务流，先合并频率组合、配额和逐请求设备与频率序列均相同的局部配置。随后从空组合开始，将上一层保留的每个组合与 $\mathcal M_s$ 中的配置逐一拼接，按累计分数升序排列。排序时将分数舍入到小数点后十位，同分时按配置序号向量的字典序排列，累加仍用原值。若两个组合按请求释放顺序记录的执行设备序列相同，则视为同一映射。先为每种映射选取首个组合，达到宽度 $W$ 即停止。若仍有空位，再按原次序从其余组合中补足。
+由此，每个局部配置的评分只需计算一次。对于前 $s$ 个场景构成的部分组合 $(\eta_1,\ldots,\eta_s)$，其累计评分为
+\[
+  C(\eta_1,\ldots,\eta_s)=\sum_{j=1}^{s}C_j(\eta_j).
+\]
 
-处理完全部场景后，按累计分数升序考察至多 $N_{\mathrm{chk}}$ 个组合，去重前计数。对相同的逐请求设备与频率序列只构造一次完整时序，收集至多 $N_{\mathrm{pool}}$ 个时序可行方案。仍优先保留不同映射，再按原次序补足，得到至多含 $N_{\mathrm{init}}$ 项的集合 $\mathcal X_{\mathrm{init}}$。本文取 $W=N_{\mathrm{chk}}=384$、$N_{\mathrm{pool}}=128$、$N_{\mathrm{init}}=20$。按第\ref{subsec:mp-schedule-evaluation}节从给定热历史出发，逐一计算系统总能耗和连续温度轨迹，得到待进一步优化的初始方案。
+上述评分用于衡量不同配置组合在统一热状态下的能耗差异，尚未考虑场景之间的实际热状态演化，因此仅作为组合搜索阶段的筛选依据。
+
+\textbf{（2）基于累计评分的逐层筛选}
+
+设任务流包含 $S$ 个场景，则所有局部配置的组合数量为
+\[
+  N_{\mathrm{comb}}=\prod_{s=1}^{S}|\mathcal M_s|.
+\]
+
+为限制组合搜索规模，本文将每个场景对应为一个搜索层，按照场景顺序逐层扩展和筛选候选组合，其过程如图\ref{fig:mp-layerwise-screening}所示。
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=.98\linewidth]{assets/ch03/ch03_layerwise_screening.pdf}
+  \bicaption{多场景配置组合的逐层筛选示意图}{Illustration of layer-wise screening of multi-scenario configuration combinations}
+  \label{fig:mp-layerwise-screening}
+\end{figure}
+
+如图\ref{fig:mp-layerwise-screening}所示，搜索从空组合开始，每进入一个新的场景，将上一层保留的组合与当前场景的候选配置逐一拼接，并计算各扩展组合的累计评分。根据累计评分对组合进行筛选，使每层保留的组合数量不超过给定的搜索宽度 $W$，从而避免搜索空间随场景数量呈乘积式增长。
+
+考虑到后续细粒度频率与时序优化是在固定设备映射的条件下进行的，若仅根据累计评分筛选组合，可能使保留的组合集中于少数设备映射，限制后续优化的搜索范围。因此，本文在累计评分升序排列的基础上，优先保留具有不同设备映射的组合；若保留数量不足搜索宽度 $W$，则按评分顺序补充其余组合。
+
+通过上述逐层筛选，在控制候选组合数量的同时，保留具有较低近似能耗和不同设备映射的配置组合。
+
+\textbf{（3）完整时序检验与电热评价}
+
+由于局部配置的时序检验未考虑场景之间的资源竞争，且累计评分未反映热状态的实际演化，因此，逐层筛选得到的完整组合仍需进行全局检验与评价。
+
+按照累计评分由低到高依次考察完整组合，重新构造整个任务流的执行时序，检验各请求是否满足截止时间约束。从通过时序检验的组合中，兼顾累计评分和设备映射的差异，筛选得到初始调度方案集合 $\mathcal X_{\mathrm{init}}$。
+
+在此基础上，根据前述电热耦合模型，计算各初始调度方案的系统总能耗及连续温度轨迹，为后续细粒度频率与时序优化提供初始方案。
 
 \subsection{基于动态规划的细粒度频率与时序优化}
 \label{subsec:mp-thermal-aware-dp}

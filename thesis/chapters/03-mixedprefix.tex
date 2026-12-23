@@ -380,10 +380,11 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 \label{sec:mp-scheduling-algorithm}
 
 \newfloat{algorithm}{tbp}{loa}[chapter]
-\floatstyle{plaintop}\restylefloat{algorithm}\floatstyle{plain}
+\floatstyle{ruled}\restylefloat{algorithm}\floatstyle{plain}
 \floatname{algorithm}{算法}
 \renewcommand{\thealgorithm}{\arabic{chapter}-\arabic{algorithm}}
-\captionsetup[algorithm]{labelsep=space}
+\captionsetup[algorithm]{labelsep=space,labelfont=bf,textfont=normalfont,
+  font={small,stretch=1.2},justification=raggedright,singlelinecheck=false}
 
 \subsection{算法总体框架}
 \label{subsec:mp-algorithm-framework}
@@ -411,38 +412,38 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \renewcommand{\algorithmicrequire}{\textbf{输入：}}
     \renewcommand{\algorithmicensure}{\textbf{输出：}}
     \algrenewcommand\alglinenumber[1]{\normalfont #1}
-    \hrule height .8pt
-    \smallskip
-    \begin{algorithmic}
-      \Require 请求释放序列、平台参数、初始运行状态、温限及搜索控制参数
-      \Ensure 已找到的可行方案中系统总能耗最低者 $\boldsymbol x^{\mathrm{out}}$，或相应求解状态
-    \end{algorithmic}
-    \smallskip
-    \hrule height .45pt
-    \smallskip
     \begin{algorithmic}[1]
-      \State 若入口热历史无效，返回相应输入状态；若两类任务有容量不足证据，返回已证不可行
-      \State 调用算法\ref{alg:mp-local}，构造各场景的候选局部配置集合
-      \State 调用算法\ref{alg:mp-search}，获得 $\mathcal X_{\mathrm{init}}$、$\mathcal X_{\mathrm{safe}}$ 及评价结果
-      \If{$\mathcal X_{\mathrm{safe}}\ne\varnothing$}
-        \State 查表计算式\eqref{eq:mp-mapping-optimization-priority}，按评分升序选取至多 $N_{\mathrm{opt}}$ 种不同映射的首个方案
-      \Else
-        \State 从已评价的时序可行方案中按采样峰温、系统总能耗升序选择不同映射
+    \Require 多场景任务流、平台参数、初始运行状态、温限 $T_{\max}$、搜索控制参数
+    \Ensure 节能调度方案 $\boldsymbol x^{\mathrm{out}}$ 或求解状态
+    \State \algorithmicif\ 入口热历史无效 \algorithmicthen\ \Return 相应输入状态
+    \State \algorithmicif\ $K=2$ 且有容量不足证据 \algorithmicthen\ \Return 已证不可行
+    \For{$s=1,\ldots,S$}
+      \State $\mathcal M_s\gets$ 局部配置构造（算法\ref{alg:mp-local}）
+    \EndFor
+    \State $(\mathcal X_{\mathrm{init}},\mathcal X_{\mathrm{safe}},\text{评价结果})\gets$ 多场景联合搜索（算法\ref{alg:mp-search}）
+    \If{$\mathcal X_{\mathrm{safe}}\ne\varnothing$}
+      \State $\mathcal L_{\mathrm{opt}}\gets$ 按式\eqref{eq:mp-mapping-optimization-priority}查表评分，按升序取至多 $N_{\mathrm{opt}}$ 种映射的首项
+    \Else
+      \State 从已评价的时序可行方案中，按（采样峰温，系统总能耗）升序排列
+      \State $\mathcal L_{\mathrm{opt}}\gets$ 排序后至多 $N_{\mathrm{opt}}$ 种不同映射的首项
+    \EndIf
+    \For{$\boldsymbol x\in\mathcal L_{\mathrm{opt}}$}
+      \State \algorithmicif\ 搜索时间或不同方案的完整电热评价次数达上限 \algorithmicthen\ \textbf{break}
+      \State 固定设备映射、设备内顺序及初始方案温度轨迹
+      \State $\boldsymbol x'\gets$ GPU 优化 $(\boldsymbol x)$（算法\ref{alg:mp-single-dp}）
+      \State $\boldsymbol x'\gets$ NPU 优化 $(\boldsymbol x')$（算法\ref{alg:mp-single-dp}）
+      \State 电热评价 $(\boldsymbol x')$（算法\ref{alg:mp-evaluate}）
+      \If{$\boldsymbol x'$ 通过时序与温度检验}
+        \State $\mathcal X_{\mathrm{safe}}\gets\mathcal X_{\mathrm{safe}}\cup\{\boldsymbol x'\}$
       \EndIf
-      \State 按筛选顺序组成待优化方案列表 $\mathcal L_{\mathrm{opt}}$
-      \For{$\boldsymbol x\in\mathcal L_{\mathrm{opt}}$（至多 $N_{\mathrm{opt}}$ 项）}
-        \State 若搜索时间或不同方案的完整电热评价次数已达上限，则退出循环
-        \State 固定设备映射及设备内执行顺序，依次调用算法\ref{alg:mp-single-dp}优化 GPU 和 NPU，得到 $\boldsymbol x'$
-        \State 调用算法\ref{alg:mp-evaluate}评价 $\boldsymbol x'$；若通过检验，将其加入 $\mathcal X_{\mathrm{safe}}$
-      \EndFor
-      \If{$\mathcal X_{\mathrm{safe}}\ne\varnothing$}
-        \State 按式\eqref{eq:mp-best-certified-solution}返回 $\boldsymbol x^{\mathrm{out}}$
-      \EndIf
-      \State 若必须分配至同一加速器的请求造成区间超载，则返回已证不可行
-      \State \Return 给定预算内未找到可行方案
+    \EndFor
+    \If{$\mathcal X_{\mathrm{safe}}\ne\varnothing$}
+      \State $\boldsymbol x^{\mathrm{out}}\gets\arg\min_{\boldsymbol x\in\mathcal X_{\mathrm{safe}}}E_{\mathrm{sys}}(\boldsymbol x)$，见式\eqref{eq:mp-best-certified-solution}
+      \State \Return $\boldsymbol x^{\mathrm{out}}$
+    \EndIf
+    \State \algorithmicif\ 必须分配至同一加速器的请求造成区间超载 \algorithmicthen\ \Return 已证不可行
+    \State \Return 给定预算内未找到可行方案
     \end{algorithmic}
-    \smallskip
-    \hrule height .8pt
   \end{minipage}
 \end{algorithm}
 
@@ -625,36 +626,32 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \renewcommand{\algorithmicrequire}{\textbf{输入：}}
     \renewcommand{\algorithmicensure}{\textbf{输出：}}
     \algrenewcommand\alglinenumber[1]{\normalfont #1}
-    \hrule height .8pt
-    \smallskip
-    \begin{algorithmic}
-      \Require 场景 $s$ 的任务模板、场景数 $S$、平台参数、频率集合及筛选参数
-      \Ensure 场景 $s$ 的候选局部配置集合 $\mathcal M_s$
-    \end{algorithmic}
-    \smallskip
-    \hrule height .45pt
-    \smallskip
     \begin{algorithmic}[1]
-      \State $\mathcal M_s\gets\varnothing$
-      \For{各频率组合 $(f_G,f_N)$}
-        \State 检查单请求时限并确定配额上下限，若有请求无可用设备则考察下一组合
-        \State 按式\eqref{eq:mp-quota-last-range}在最大负载上限内一次枚举配额
-        \State 每个配额归入首个满足负载限制的档，按 $(E_{\mathrm a}^{\mathrm{ref}},L,\boldsymbol q)$ 保留前 $R_E$ 项
-        \State 枚举时同时按 $(L,E_{\mathrm a}^{\mathrm{ref}},\boldsymbol q)$ 维护全局前 $R_L$ 项
-        \State 逐档合并，每次保留前 $R_E$ 项，与负载优先结果取并集形成候选配额
-        \For{各候选配额及四种交织相位组合}
-          \State 按式\eqref{eq:mp-quota-interleaved-assignment}交织分配各类请求
-          \State 若各请求均满足 $\tau_{k_i,u_i}(f_{u_i})\leq w_i$，则构造局部时序；否则跳过
-          \State 若通过时序检验，计算并记录局部配置的参考系统能耗
-        \EndFor
-        \State 按参考系统能耗（保留10位小数）、配额及相位升序排列
-        \State 若 $K=4$，按逐请求执行设备与频率序列去重；将前 $R_C$ 项加入 $\mathcal M_s$
+    \Require 场景 $s$ 的任务模板、场景数 $S$、平台参数、频率集合及筛选参数
+    \Ensure 候选局部配置集合 $\mathcal M_s$
+    \State $\mathcal M_s\gets\varnothing$
+    \For{$(f_G,f_N)\in\mathcal F_G\times\mathcal F_N$}
+      \State \algorithmicif\ $\exists i:\min_{u\in\mathcal U}\tau_{k_i,u}>w_i$ \algorithmicthen\ \textbf{continue}
+      \State 确定 $q_k^{\min},q_k^{\max}$，按式\eqref{eq:mp-quota-last-range}在最大负载限制下一次枚举配额
+      \State 各配额归入首个可行档，按 $(E_{\mathrm a}^{\mathrm{ref}},L,\boldsymbol q)$ 保留前 $R_E$ 项
+      \State 同步按 $(L,E_{\mathrm a}^{\mathrm{ref}},\boldsymbol q)$ 维护全局前 $R_L$ 项
+      \State 逐档合并并截取前 $R_E$ 项；各档结果与负载优先结果取并集 $\mathcal Q$
+      \State $\mathcal A\gets[\,]$
+      \For{$\boldsymbol q\in\mathcal Q$ 及四种交织相位组合 $\boldsymbol\phi$}
+        \State $\eta\gets(f_G,f_N,\boldsymbol q,\boldsymbol\phi)$，按式\eqref{eq:mp-quota-interleaved-assignment}确定设备映射
+        \State \algorithmicif\ $\exists i:\tau_{k_i,u_i}(f_{u_i})>w_i$ \algorithmicthen\ \textbf{continue}
+        \State 构造局部执行时序
+        \If{时序检验通过}
+          \State 计算 $E_{\mathrm{loc}}^{\mathrm{ref}}(\eta)$ 并将配置及能耗追加至 $\mathcal A$
+        \EndIf
       \EndFor
-      \State 若 $S\geq3$，按频率组合、配额及逐请求执行设备与频率序列去重
-      \State \Return $\mathcal M_s$
+      \State 将 $\mathcal A$ 按 $(\operatorname{round}(E_{\mathrm{loc}}^{\mathrm{ref}},10),\boldsymbol q,\boldsymbol\phi)$ 升序排列
+      \State \algorithmicif\ $K=4$ \algorithmicthen\ 按逐请求设备与频率序列去重（保留首项）
+      \State 将 $\mathcal A$ 的前 $R_C$ 项加入 $\mathcal M_s$
+    \EndFor
+    \State \algorithmicif\ $S\geq3$ \algorithmicthen\ 按频率组合、配额及逐请求设备与频率序列去重
+    \State \Return $\mathcal M_s$
     \end{algorithmic}
-    \smallskip
-    \hrule height .8pt
   \end{minipage}
 \end{algorithm}
 
@@ -733,34 +730,28 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \renewcommand{\algorithmicrequire}{\textbf{输入：}}
     \renewcommand{\algorithmicensure}{\textbf{输出：}}
     \algrenewcommand\alglinenumber[1]{\normalfont #1}
-    \hrule height .8pt
-    \smallskip
-    \begin{algorithmic}
-      \Require 调度方案 $\boldsymbol x$、入口热状态、温限 $T_{\max}$
-      \Ensure 时序与温度检验状态；时序可行时的系统总能耗、温度轨迹、采样峰温及通过检验的温度上界
-    \end{algorithmic}
-    \smallskip
-    \hrule height .45pt
-    \smallskip
     \begin{algorithmic}[1]
-      \State 按式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检验时序；若失败，则返回时序不可行
-      \State 划分功耗事件区间，按式\eqref{eq:mp-thermal-energy-transition}计算端点状态及系统总能耗
-      \For{各功耗事件区间}
-        \State 按式\eqref{eq:mp-interval-temperature-upper-bound}计算区间温度上界；更新采样峰温
-        \If{采样温度高于温限的幅度大于 $10^{-8}$\,℃}
-          \State 标记超温
-        \ElsIf{温度上界低于温限的幅度不小于 $10^{-7}$\,℃}
-          \State 标记区间通过
-        \ElsIf{区间长度小于 $\Delta t/1024$}
-          \State 标记数值未决
-        \Else
-          \State 计算中点热状态，对两个子区间重复上述检验
-        \EndIf
-      \EndFor
-      \State 汇总区间检验结果、采样峰温及能耗；仅在所有区间通过时判为温度可行
+    \Require 调度方案 $\boldsymbol x$、入口热状态、温限 $T_{\max}$
+    \Ensure 检验状态及电热评价结果（时序可行时：能耗、温度轨迹、采样峰温、通过检验的温度上界）
+    \State 按式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检验时序
+    \State \algorithmicif\ 时序不可行 \algorithmicthen\ \Return 时序不可行状态
+    \State 划分功耗事件区间，按式\eqref{eq:mp-thermal-energy-transition}传播状态并计算 $E_{\mathrm{sys}}(\boldsymbol x)$
+    \For{各功耗事件区间 $[t_\ell,t_{\ell+1})$}
+      \State $T_\ell^{\mathrm{sam}}\gets$ 区间端点最高监测温度；更新采样峰温
+      \State 按式\eqref{eq:mp-interval-temperature-upper-bound}计算温度上界 $U_\ell$
+      \If{$T_\ell^{\mathrm{sam}}-T_{\max}>10^{-8}\,\text{℃}$}
+        \State 标记超温
+      \ElsIf{$T_{\max}-U_\ell\geq10^{-7}\,\text{℃}$}
+        \State 标记区间通过
+      \ElsIf{$h_\ell<\Delta t/1024$}
+        \State 标记数值未决
+      \Else
+        \State 计算中点热状态，对两个子区间递归执行上述检验
+      \EndIf
+    \EndFor
+    \State 汇总区间检验状态，仅当所有区间通过时判为温度可行
+    \State \Return 检验状态、能耗、温度轨迹、采样峰温及通过检验的温度上界
     \end{algorithmic}
-    \smallskip
-    \hrule height .8pt
   \end{minipage}
 \end{algorithm}
 
@@ -775,29 +766,29 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \renewcommand{\algorithmicrequire}{\textbf{输入：}}
     \renewcommand{\algorithmicensure}{\textbf{输出：}}
     \algrenewcommand\alglinenumber[1]{\normalfont #1}
-    \hrule height .8pt
-    \smallskip
-    \begin{algorithmic}
-      \Require 各场景候选局部配置集合 $\mathcal M_s$、初始运行状态及搜索控制参数
-      \Ensure 初始方案集合 $\mathcal X_{\mathrm{init}}$、可行方案集合 $\mathcal X_{\mathrm{safe}}$ 及电热评价结果
-    \end{algorithmic}
-    \smallskip
-    \hrule height .45pt
-    \smallskip
     \begin{algorithmic}[1]
-      \State 初始化仅含空组合的候选集合，累计评分置零
-      \For{$s=1,\ldots,S$}
-        \State 按式\eqref{eq:mp-scene-static-score}计算局部配置评分
-        \State 将上一层保留的组合与 $\mathcal M_s$ 中的配置逐一拼接，累加评分
-        \State 按累计评分升序优先保留不同设备映射，再按原次序补足至多 $W$ 项
-      \EndFor
-      \State 依次考察至多 $N_{\mathrm{chk}}$ 个完整组合，重构时序并去重，收集至多 $N_{\mathrm{pool}}$ 个时序可行方案
-      \State 优先选取不同映射，再按原次序补足至多 $N_{\mathrm{init}}$ 项，组成 $\mathcal X_{\mathrm{init}}$
-      \State 调用算法\ref{alg:mp-evaluate}评价初始方案，将通过检验的方案加入 $\mathcal X_{\mathrm{safe}}$
-      \State \Return $\mathcal X_{\mathrm{init}}$、$\mathcal X_{\mathrm{safe}}$ 及电热评价结果
+    \Require 各场景候选局部配置集合 $\mathcal M_s$、初始运行状态及搜索控制参数
+    \Ensure 初始方案集合 $\mathcal X_{\mathrm{init}}$、可行方案集合 $\mathcal X_{\mathrm{safe}}$ 及电热评价结果
+    \State $\mathcal C_0\gets[()]$，$C(())\gets0$
+    \For{$s=1,\ldots,S$（受搜索时限约束）}
+      \State 按式\eqref{eq:mp-scene-static-score}计算 $C_s(\eta_s)$，$\eta_s\in\mathcal M_s$
+      \State $\mathcal C_s\gets[(\eta_1,\ldots,\eta_s)\mid(\eta_1,\ldots,\eta_{s-1})\in\mathcal C_{s-1},\ \eta_s\in\mathcal M_s]$
+      \State $C(\eta_1,\ldots,\eta_s)\gets C(\eta_1,\ldots,\eta_{s-1})+C_s(\eta_s)$
+      \State 按累计评分优先保留不同映射，再按评分次序补足 $\mathcal C_s$ 至多 $W$ 项
+    \EndFor
+    \State 初始化时序可行候选池；$\mathcal X_{\mathrm{safe}}\gets\varnothing$
+    \For{在搜索时限内按累计评分考察 $\mathcal C_S$ 中至多 $N_{\mathrm{chk}}$ 项}
+      \State 重构完整执行时序
+      \State \algorithmicif\ 时序可行且非重复方案 \algorithmicthen\ 加入候选池
+      \State \algorithmicif\ 候选池达到 $N_{\mathrm{pool}}$ 项 \algorithmicthen\ \textbf{break}
+    \EndFor
+    \State $\mathcal X_{\mathrm{init}}\gets$ 候选池中优先保留不同映射，再按原次序补足至多 $N_{\mathrm{init}}$ 项
+    \For{$\boldsymbol x\in\mathcal X_{\mathrm{init}}$}
+      \State 电热评价 $(\boldsymbol x)$ 并记录结果（算法\ref{alg:mp-evaluate}）
+      \State \algorithmicif\ $\boldsymbol x$ 通过检验 \algorithmicthen\ $\mathcal X_{\mathrm{safe}}\gets\mathcal X_{\mathrm{safe}}\cup\{\boldsymbol x\}$
+    \EndFor
+    \State \Return $\mathcal X_{\mathrm{init}}$、$\mathcal X_{\mathrm{safe}}$ 及电热评价结果
     \end{algorithmic}
-    \smallskip
-    \hrule height .8pt
   \end{minipage}
 \end{algorithm}
 
@@ -900,30 +891,22 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \renewcommand{\algorithmicrequire}{\textbf{输入：}}
     \renewcommand{\algorithmicensure}{\textbf{输出：}}
     \algrenewcommand\alglinenumber[1]{\normalfont #1}
-    \hrule height .8pt
-    \smallskip
-    \begin{algorithmic}
-      \Require 加速器 $u$ 的请求序列、另一加速器的执行时序及初始方案温度轨迹
-      \Ensure 加速器 $u$ 上各请求优化后的频率与执行时刻
-    \end{algorithmic}
-    \smallskip
-    \hrule height .45pt
-    \smallskip
     \begin{algorithmic}[1]
-      \State 计算累计温差积分 $I_u$、各频率的累计空闲能耗及后处理可用时段
-      \State 初始化 $F_0(0,f_u^{(0)})=0$，其余状态代价置为 $+\infty$
-      \For{$j=1,\ldots,n_u$}
-        \State 按前述可行条件枚举请求 $i_j$ 的完成时刻与频率状态 $(t,f)$
-        \State 对各前驱频率按时间计算 $F_{j-1}(t',f')-A_{f'}(t')$ 的前缀最小值
-        \State 依据式\eqref{eq:mp-dp-energy-recurrence}查询前缀最小值并计算 $F_j(t,f)$
-        \State 记录使代价最小的可行前驱状态
+    \Require 加速器 $u$ 的请求序列、另一加速器的执行时序及初始方案温度轨迹
+    \Ensure 加速器 $u$ 上各请求优化后的频率与执行时刻
+    \State 计算 $I_u(t)$、$A_f(t)$ 及后处理可用时段
+    \State $F_j(t,f)\gets+\infty$；$F_0(0,f_u^{(0)})\gets0$
+    \For{$j=1,\ldots,n_u$}
+      \State 对各前驱频率计算 $F_{j-1}(t',f')-A_{f'}(t')$ 的前缀最小值
+      \For{满足时序及后处理互斥条件的状态 $(t,f)$}
+        \State 由式\eqref{eq:mp-dp-energy-recurrence}查询前缀最小值，更新 $F_j(t,f)$
+        \State 记录最优可行前驱状态
       \EndFor
-      \State 计入 $E_{\mathrm{idle}}(t,H;f)$，选取总代价最小的终止状态
-      \State 回溯最优路径，确定各请求的运行频率及开始时刻
-      \State \Return 优化后的设备执行时序
+    \EndFor
+    \State $(t^*,f^*)\gets\arg\min_{t,f}\{F_{n_u}(t,f)+E_{\mathrm{idle}}(t,H;f)\}$
+    \State 回溯 $(t^*,f^*)$ 对应的最优路径，得到各请求的 $(f_{i_j},s_{i_j})$
+    \State \Return 优化后的设备执行时序
     \end{algorithmic}
-    \smallskip
-    \hrule height .8pt
   \end{minipage}
 \end{algorithm}
 

@@ -39,7 +39,7 @@ def chinese_font(dest):
     # Matplotlib's PDF TrueType writer expects quadratic outlines. Convert only
     # the glyphs used in the figure from the installed CFF face, preserving its
     # metrics; the source font is not distributed and the PDF embeds its subset.
-    chars = set('场景 空组合完整检验各层按累计评分和设备映射筛选保留淘汰示意：123W=2')
+    chars = set('场景 空组合完整时序检验与电热评价各层按累计评分和设备映射筛选保留淘汰示意：123W=2')
     chars.update(chr(i) for i in range(32,127))
     cmap = {c:g for c,g in selected.getBestCmap().items() if chr(c) in chars}
     glyphset = selected.getGlyphSet()
@@ -80,7 +80,7 @@ def draw():
         ax = fig.add_axes([0, 0, 1, 1])
         ax.set(xlim=(0,14.7), ylim=(0,6.3), aspect='equal')
         ax.axis('off')
-        dark, gray, fill = '#151515', '#777777', '#e0e0e0'
+        dark, gray, fill = '#151515', '#777777', '#AFCDE2'
         # Candidate nodes: (x, y, width, height, retained, LaTeX label).
         # Each child is formed by extending its unique retained parent.
         nodes = {
@@ -96,7 +96,7 @@ def draw():
             'adg': (9.96, 3.65, 2.05, .57, False, r'$(a,d,g)$'),
             'bef': (9.96, 2.62, 2.05, .57, False, r'$(b,e,f)$'),
             'beg': (9.96, 1.69, 2.05, .57, True, r'$(b,e,g)$'),
-            'end': (13.55, 3.15, 1.86, 1.03, None, '完整组合\n检验'),
+            'end': (13.42, 3.15, 2.30, 1.03, None, '完整时序检验\n与电热评价'),
         }
         edges = [('root','a'),('root','b'),('root','c'),
                  ('a','ad'),('a','ae'),('b','bd'),('b','be'),
@@ -111,13 +111,13 @@ def draw():
                          shrinkA=1.1,shrinkB=1.1,zorder=1))
         for key, (x,y,w,h,keep,label) in nodes.items():
             ax.add_patch(Rectangle((x-w/2,y-h/2),w,h,
-                         facecolor=fill if keep is True else 'white',
+                         facecolor=fill if keep is True else ('#C1D9B4' if key=='end' else 'white'),
                          edgecolor=gray if keep is False else dark,
                          linestyle=(0,(3,2)) if keep is False else '-',
                          linewidth=.85,zorder=2))
             ax.text(x,y,label,ha='center',va='center',
                     fontproperties=cn if key=='end' else None,
-                    color=dark,linespacing=1.35,zorder=3)
+                    color=dark,linespacing=1.35,zorder=3,fontsize=9.1 if key=='end' else 10.5)
         ax.text(.85,4.00,'空组合',ha='center',va='center',fontproperties=cn)
         for x,s,m in [(3.0,1,'a,b,c'),(6.35,2,'d,e'),(9.96,3,'f,g')]:
             ax.text(x,5.86,f'场景 {s}',fontproperties=cn,ha='center',va='center')

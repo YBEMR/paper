@@ -1,7 +1,7 @@
 # 硕士论文 · 云端编译稿
 
-[阅读最新编译稿](main.pdf) · [对应源码](https://github.com/YBEMR/paper/tree/4910a241dd7c414764d047d53bf5f4105bd6bfcf/thesis) · [编译记录](build.json)
+[阅读最新编译稿](main.pdf) · [对应源码](https://github.com/YBEMR/paper/tree/fe10efd6488e179671ca8cf3f96ac32f4e65f162/thesis) · [编译记录](build.json)
 
-共 81 页，采用 Fandol 和 TeX Gyre Termes 字体。与原排版的字体、行距及分页可能略有差异。按 PDF 页序提取的正文见本目录 p 开头的文本文件。
+共 79 页，采用 Fandol 和 TeX Gyre Termes 字体。与原排版的字体、行距及分页可能略有差异。按 PDF 页序提取的正文见本目录 p 开头的文本文件。
 
-[原审阅稿](https://github.com/YBEMR/paper/blob/4910a241dd7c414764d047d53bf5f4105bd6bfcf/thesis/main.pdf)及其[批注索引](https://github.com/YBEMR/paper/blob/4910a241dd7c414764d047d53bf5f4105bd6bfcf/thesis/reading/annotations.md)保留在源码分支中。批注位置以原审阅稿为准。
+[原审阅稿](https://github.com/YBEMR/paper/blob/fe10efd6488e179671ca8cf3f96ac32f4e65f162/thesis/main.pdf)及其[批注索引](https://github.com/YBEMR/paper/blob/fe10efd6488e179671ca8cf3f96ac32f4e65f162/thesis/reading/annotations.md)保留在源码分支中。批注位置以原审阅稿为准。

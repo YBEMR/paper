@@ -1,21 +1,16 @@
 % !TeX root = ../main.tex
-% MixedPrefix 精简版 Exact：918a0f0，补测 4fec731。
-% 原 Core 的共享候选对照保留为历史版本实验，并与 Exact 结果分开说明。
-% 数值来源：localstudy/tables/comparison.csv、exact_add/tables/paper127.csv、cold.csv、cold9.csv。
+% 实验数据：MixedPrefix 918a0f0、补测 4fec731；绘图脚本 assets/ch03/plot_experiments.py。
 \section{仿真实验与结果分析}
 \label{sec:mp-experiments}
 
-本节先考察不同任务需求和初始热状态下的调度可行性，再比较各方法在相同工况下的系统总能耗。结合三种代表性任务流，进一步分析分类配额、跨场景组合搜索和细粒度频率与时序优化的作用及求解开销。
+为验证 MixedPrefix 算法的有效性，本文在不同任务需求、截止时间、热约束及任务流规模下开展仿真实验，并分析算法关键机制的节能效果及求解开销。
 
-\subsection{仿真平台与实验设置}
+\subsection{仿真参数设置与实验设计}
 \label{subsec:mp-experiment-settings}
 
-根据第\ref{sec:mp-system}节的模型建立端侧异构多核仿真平台。CPU 负责预处理和后处理，GPU 和 NPU 分别提供 8 个和 4 个离散频率档位。以 VGG19 和 Inception-ResNet-v2 构成两类任务的工作负载，在此基础上加入 GoogLeNet 和 ResNet-50，构成四类任务的工作负载。仿真平台为各类任务给出在不同加速器和频率下的主推理时长、参考功耗及温度相关功耗系数。热网络包含 8 个节点，其中 6 个为温度监测节点。实验以整个调度窗口内的系统总能耗为评价指标。下文报告的系统总能耗、节点温度和连续温度上界均由电热模型计算。
+根据第\ref{sec:mp-system}节的模型建立端侧异构多核仿真平台。CPU 负责预处理和后处理，GPU 和 NPU 分别提供 8 个和 4 个离散频率档位。以 VGG19 和 Inception-ResNet-v2 构成两类任务的工作负载，在此基础上加入 GoogLeNet 和 ResNet-50，构成四类任务的工作负载。仿真平台为各类任务给出在不同加速器和频率下的主推理时长、参考功耗及温度相关功耗系数。热网络包含 8 个节点，其中 6 个为温度监测节点。
 
-% 平台取值见 engine/profile_x1.py、four.json、profile.json、common.py 及原输入表 conditions.csv。
-正式对比实验包括 88 个工况。每个任务流含 2、3、4 或 8 个连续场景，单个场景持续 5、6 或 8\,s，请求总数为 800 至 6400。各工况的相对截止时间为 18 至 40\,ms，调度窗口末尾预留 35 或 40\,ms。初始热状态取空闲热平衡状态或由给定的历史负载计算得到。正式对比实验的环境温度为 35\,℃，温度上限为 80\,℃。此外，通过降低温限、交替改变负载及单独调整环境温度、各类请求的比例和任务流规模，进一步考察约束变化对求解结果的影响。改变环境温度时，功耗参考温度仍固定为 35\,℃。
-
-表\ref{tab:mp-settings}列出了仿真和求解所用的主要参数。采用第\ref{sec:mp-scheduling-algorithm}节所述的联合搜索方法，至多评价 20 个初始方案和 4 个优化方案。下文除特别说明的原版本对照外，均采用同一精简后的 MixedPrefix 实现及对应实验结果。
+正式对比实验包括 88 个工况。每个任务流含 2、3、4 或 8 个连续场景，单个场景持续 5、6 或 8\,s，请求总数为 800 至 6400。各工况的相对截止时间为 18 至 40\,ms，调度窗口末尾预留 35 或 40\,ms。初始热状态取空闲热平衡状态或由给定的历史负载计算得到。环境温度为 35\,℃，温度上限为 80\,℃。在改变环境温度的实验中，功耗参考温度仍固定为 35\,℃。部分工况还通过改变外部热阻、局部热阻及温度相关功耗系数考察平台参数变化的影响。表\ref{tab:mp-settings}列出了仿真平台和调度算法的主要参数。
 
 \begin{table}[H]
   \centering\wuhao
@@ -43,54 +38,105 @@
   \end{tabularx}
 \end{table}
 
-按算法\ref{alg:mp-evaluate}检验连续温度约束，数值未决的方案不计入可行结果。
+为比较不同任务分配和调频策略的能耗，选取四种文献方法，按第\ref{sec:mp-system}节的平台模型和任务约束进行适配。各方法独立生成调度方案，使用相同的请求释放序列、初始条件和电热模型进行完整电热评价。对比方法保留各自搜索过程中的温度判断，对最终得到的方案再按算法\ref{alg:mp-evaluate}所述的连续温度检验方法独立复核。
 
-\subsection{不同工况下的调度可行性}
+Zhou 等\cite{zhou2018thermalmp}将异构处理器及其频率档位组织为虚拟处理器。本文的适配方法按请求释放顺序考察可用的加速器与频率组合，根据静态能耗估计和截止时间进行分配。Li 等\cite{li2019tempenergy}联合考虑温度和能耗进行任务分配和频率调整。对应的适配方法在分配时考虑温度对能耗的影响，再按执行顺序逆向利用请求的剩余时间降低频率。两种方法对任务流进行分配的扫描次数上限分别为 24 和 12。
+
+McGowen 等\cite{mcgowen2024cauws}提出的 CAuWS 通过时间与资源约束协调异构处理单元上的任务执行。本文按每组 4 或 8 个请求划分任务流，采用混合整数线性规划逐组安排请求，各组继承前一组结束时的加速器占用和运行频率。Niknafs 等\cite{niknafs2025temperature}根据预测负载进行运行时资源管理。其适配方法在每次请求到达时保留已经开始的操作，结合随后 1 或 4 个请求的释放信息，重新安排尚未执行的请求。
+
+本文将上述四种适配方法分别记为 Zhou、Li、CAuWS 和 Niknafs。各方法沿用各自的搜索范围。例如，CAuWS 的每次局部规划限时为 2\,s，Niknafs 的调度决策仅利用有限的未来请求信息，MixedPrefix 则利用完整的请求释放序列。各方法的可用信息和实际计算量存在差异。各方法均在上述仿真平台和任务约束下进行比较。
+
+对于对比方法 $b$，记其与 MixedPrefix 均得到可行方案的工况集合为 $\mathcal I_b$。设工况 $i$ 下两种方法得到的系统总能耗分别为 $E_{b,i}$ 和 $E_{\mathrm{MP},i}$，则 MixedPrefix 相对于方法 $b$ 的平均节能率为
+\begin{equation}
+  \overline{\rho}_b=\frac{1}{|\mathcal I_b|}
+  \sum_{i\in\mathcal I_b}
+  \frac{E_{b,i}-E_{\mathrm{MP},i}}{E_{b,i}}\times100\% .
+  \label{eq:mp-average-saving}
+\end{equation}
+对于未得到可行方案的工况，仅统计求解状态，不参与节能率计算。为避免各方法可行工况不同影响比较，进一步取五种方法均得到可行方案的工况，按同一公式计算节能率。
+
+实验以整个调度窗口内的系统总能耗为主要评价指标，同时考察各方法获得可行调度方案的情况。为分析不同因素对算法性能的影响，设置以下五组实验。
+
+\textbf{（1）不同任务需求下的能耗对比}：设置两类任务的低、中、高三档负载，任务需求向量分别为 $(44,36)$、$(66,54)$ 和 $(88,72)$，单位为请求数每秒。将三档负载两两组合构成两场景任务流，在空闲热平衡和历史负载两种初始热状态下进行对比，其中历史负载周期取 260\,ms。
+
+\textbf{（2）不同截止时间下的能耗对比}：保持请求释放序列、初始热状态及温度上限不变，分别改变两类任务和四类任务的相对截止时间。
+
+\textbf{（3）不同热条件下的性能分析}：改变环境温度和温度上限，分析温度与系统能耗之间的关系，并选取代表性工况考察连续温度约束下的调度可行性。
+
+\textbf{（4）关键机制的有效性分析}：比较分类配额在不同枚举方式下的处理数量，并选取代表性任务流分析逐层筛选及细粒度频率与时序优化的效果。
+
+\textbf{（5）不同任务流规模下的性能分析}：在不同负载变化方式下改变场景数量，对比系统总能耗，并统计三种代表性任务流的求解时间。
+
+\subsection{仿真结果分析}
+\label{subsec:mp-energy-results}
 \label{subsec:mp-feasibility-results}
-
-% Exact paper127.csv：109 条登记记录、18 条受控记录（10 条复用、8 条补测），完整输入去重后 115 组。
-表\ref{tab:mp-feasibility-results}按求解结果统计各组实验的工况数。若至少一个方案满足全部请求的截止时间、资源占用和连续温度约束，则该工况计入“找到可行方案”一列。若给定的历史负载违反温度约束，则将该工况单列为入口热历史无效。对其余未得到可行方案的工况，根据能否给出违反必要条件的证据，区分已证不可行和给定预算内未找到可行方案两种情况。
 
 \begin{table}[!htb]
   \centering\wuhao
   \setlength{\tabcolsep}{5pt}
-  \renewcommand{\arraystretch}{1.16}
-  \bicaption{各组实验的调度可行性检验结果}{Scheduling feasibility across the experimental groups}
-  \label{tab:mp-feasibility-results}
-  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+  \renewcommand{\arraystretch}{1.18}
+  \bicaption{MixedPrefix 相对四种独立适配方法的平均节能率}{Mean energy savings of MixedPrefix over four independently adapted methods}
+  \label{tab:mp-independent-energy}
+  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
     \toprule
-    实验组 & 工况数 & 找到可行方案 & 入口热历史无效 & 已证不可行 & 未找到可行方案 \\
+    对比方法 & 双方可行工况数 & 双方可行时（\%） & 五种方法均可行时（\%） \\
     \midrule
-    正式对比 & 88 & 85 & 2 & 1 & 0 \\
-    临界温限 & 14 & 12 & 1 & 0 & 1 \\
-    交替负载热压力 & 1 & 1 & 0 & 0 & 0 \\
-    留出工况 & 6 & 6 & 0 & 0 & 0 \\
-    受控实验 & 18 & 17 & 0 & 1 & 0 \\
-    \midrule
-    合计 & 127 & 121 & 3 & 2 & 1 \\
+    Zhou & 77 & 23.483 & 19.028 \\
+    Li & 81 & 15.803 & 10.219 \\
+    CAuWS & 63 & 3.514 & 3.492 \\
+    Niknafs & 67 & 7.505 & 6.745 \\
     \bottomrule
   \end{tabular*}
 \end{table}
 
-表中 127 条工况记录（115 组不同输入）按实验设计分组统计。对 121 条可行记录，依据最终调度方案重新划分功耗事件区间，并采用增广矩阵指数独立复核温度轨迹及系统总能耗，均通过连续温度检验。
+如表\ref{tab:mp-independent-energy}所示，在 88 个正式对比工况中，MixedPrefix 在 85 个工况下得到可行方案，四种对比方法分别在 77、81、63 和 67 个工况下得到可行方案，这些工况均包含在 MixedPrefix 的可行工况中。五种方法均可行的工况共 59 个。在这 59 个工况中，相对于 Zhou 和 Li 的平均节能率分别为 19.028\% 和 10.219\%，较双方可行时有所降低。相对于 CAuWS 和 Niknafs 的平均节能率分别为 3.492\% 和 6.745\%。
 
-算法对两类任务工况放宽分配数量的整数限制，逐场景检验计算容量，并在松弛问题不可行时验证加权容量不足。搜索未得到可行方案时，检验必须分配至同一加速器的请求是否造成区间超载。
 
-两项已证不可行的工况分别受限于单个加速器的可用时间和两个加速器的总计算容量。在相对截止时间为 18\,ms 的四类任务工况中，有两个请求只能在 GPU 上按期完成。扣除预处理和后处理所需的时间，两个请求可供主推理使用的时间窗口合计覆盖 17.5\,ms。即使均采用最高频率，GPU 串行执行这两个请求仍需 21.2\,ms。
+\FloatBarrier
 
-另一项工况中，首个场景持续 5\,s，两类请求的释放速率分别为每秒 60 和 100 个请求。即使将 35\,ms 的相对截止时间全部计入可用时段，每个加速器也至多提供 $50\,350$ 个调度时间单位。为同时考虑两个加速器的容量，给 GPU 和 NPU 的忙时分别赋予非负权重 536 和 464。两类任务在 GPU 上的最短主推理时长分别为 60 和 152，在 NPU 上分别为 191 和 180，均以 $\Delta t$ 为单位。对每个请求取两个加速器上加权主推理时长的较小值，得到总需求的下界
-\begin{equation}
-\begin{aligned}
- &300\min\{536\times60,464\times191\}
- +500\min\{536\times152,464\times180\}\\
- &\qquad=50\,384\,000>(536+464)\times50\,350=50\,350\,000.
-\end{aligned}
-  \label{eq:mp-capacity-lower-bound-example}
-\end{equation}
-任何可行分配的加权总需求均不得超过两个加速器的加权容量之和，因而该工况即使忽略频率切换和温度限制也无法满足时间要求。
+\textbf{（1）不同任务需求下的能耗对比}\quad 选取前述三档负载构成的两场景任务流，各场景持续 5\,s，相对截止时间为 35\,ms，比较两种初始热状态下各方法的系统总能耗，结果如图\ref{fig:mp-exp-load}所示。
 
-% PHLI@48.32、PLHI@48.67、PMHI@49.07、PHHI@49.6 及 same_flow_19，见 results/temperature.csv。
-为考察温限附近的可行性，设置两类任务的低、中、高三档负载，任务需求向量分别为 $(44,36)$、$(66,54)$ 和 $(88,72)$，单位为请求数每秒。表\ref{tab:mp-thermal-results}给出了四种负载变化方式在临界温限下的结果，另选一个相对截止时间为 19\,ms 的四类任务工况作为对照。采样峰温包含各监测节点在功耗事件时刻及区间细分中点的最高温度。连续温度上界取所有最终通过检验的区间上界中的最大值。模型中的连续峰温介于采样峰温与连续温度上界之间。安全余量为温度上限与连续温度上界之差。
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{assets/ch03/ch03_exp_load.pdf}
+  \bicaption{不同负载组合下各算法的系统总能耗}{System energy of the algorithms under different workload combinations}
+  \label{fig:mp-exp-load}
+\end{figure}
+\FloatBarrier
+
+由图\ref{fig:mp-exp-load}可知，在两种初始热状态下，随着前、后场景的负载增加，各方法的系统总能耗总体呈上升趋势。MixedPrefix、Zhou 和 Li 在 18 个工况下均获得了可行方案，而 CAuWS 和 Niknafs 在包含高负载场景的工况中未能获得可行方案（图中以“$\times$”表示）。在空闲热平衡初始状态下，持续低负载时 MixedPrefix 的系统总能耗为 55.976\,J，与 Li 和 CAuWS 的结果较为接近；持续高负载时，MixedPrefix 的能耗为 127.478\,J，而 Zhou 和 Li 分别为 194.013\,J 和 202.875\,J。负载增加时，设备分配及频率选择对系统总能耗的影响更加明显。
+
+对比低负载转高负载和高负载转低负载的结果可以发现，尽管两个任务流中各类请求的总数相同，所得系统总能耗仍存在差异。空闲热平衡初始状态下，MixedPrefix 在这两种工况下的能耗分别为 91.542\,J 和 91.642\,J；历史负载初始状态下分别为 99.424\,J 和 99.692\,J。场景顺序和初始热状态会改变任务执行过程中的温度及资源占用情况，因此需结合整个任务流确定调度方案。
+
+\textbf{（2）不同截止时间下的能耗对比}\quad 选取两种两类任务流，其任务需求向量分别由 $(49,41)$ 变化为 $(73,67)$、由 $(84,66)$ 变化为 $(48,52)$；另选取一种四类任务流，其任务需求向量由 $(24,21,24,21)$ 变化为 $(38,32,38,32)$。各场景均持续 5\,s。分别改变三种任务流的相对截止时间，实验结果如图\ref{fig:mp-exp-deadline}所示。
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{assets/ch03/ch03_exp_deadline.pdf}
+  \bicaption{不同相对截止时间下各算法的系统总能耗}{System energy of the algorithms under different relative deadlines}
+  \label{fig:mp-exp-deadline}
+\end{figure}
+\FloatBarrier
+
+由图\ref{fig:mp-exp-deadline}(a) 和 (b) 可知，当相对截止时间由 25\,ms 增至 40\,ms 时，MixedPrefix 在两种两类任务流中的系统总能耗分别由 101.960\,J 降至 91.941\,J 和由 111.463\,J 降至 101.976\,J。图中未给出能耗值的工况表示对应方法未获得可行方案。截止时间放宽后，请求具有较大的时间余量，可采用的设备与频率组合随之增加。
+
+由图\ref{fig:mp-exp-deadline}(c) 可知，四类任务的相对截止时间为 19\,ms 时，Zhou 和 Li 未获得可行方案，MixedPrefix 的系统总能耗为 70.656\,J。当相对截止时间由 21\,ms 增至 22\,ms 时，其能耗由 70.550\,J 降至 62.340\,J，表明离散频率和设备映射下的能耗变化并不一定与截止时间呈线性关系。继续放宽截止时间，所得能耗变化较小。
+
+\textbf{（3）不同热条件下的性能分析}\quad 选取两类任务持续高负载的两场景任务流，分别改变环境温度及温度上限，分析 MixedPrefix 所得调度方案的系统总能耗与温度变化，结果如图\ref{fig:mp-exp-heat}所示。其中，图 (a) 的温限为 80\,℃；图 (b) 在 35\,℃ 环境温度及空闲热平衡初始状态下考察不同温限，各温限取值按试验点等距排列。
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{assets/ch03/ch03_exp_heat.pdf}
+  \bicaption{环境温度及温度上限对调度结果的影响}{Effects of ambient temperature and temperature limit on scheduling results}
+  \label{fig:mp-exp-heat}
+\end{figure}
+\FloatBarrier
+
+由图\ref{fig:mp-exp-heat}(a) 可知，在空闲热平衡初始状态下，将环境温度由 25\,℃ 提高至 40\,℃，所得设备映射、运行频率和执行时刻完全相同，但系统总能耗由 122.783\,J 增加至 129.826\,J。由于各处理单元的工作状态没有变化，增加的能耗来自温度相关功耗。在历史负载初始状态下，两种环境温度对应的能耗分别为 132.963\,J 和 140.436\,J，此时能耗差异同时受到温度和调度决策的影响。
+
+图\ref{fig:mp-exp-heat}(b) 给出了采样峰温与连续温度上界。温限降至 49.60\,℃ 时，MixedPrefix 仍获得了可行方案；当温限进一步降至 49.55\,℃ 后，在给定搜索预算内未找到可行方案（以“$\times$”表示）。
+
+为进一步考察温度约束的满足情况，选取四种负载变化方式及一个四类任务工况，结果如表\ref{tab:mp-thermal-results}所示。采样峰温为各监测节点在功耗事件时刻及区间细分中点的最高温度，连续温度上界由第\ref{sec:mp-scheduling-algorithm}节的温度检验过程计算，安全余量为温限与连续温度上界之差。
 
 \begin{table}[!htb]
   \centering\wuhao
@@ -111,72 +157,40 @@
   \end{tabular*}
 \end{table}
 
-由表\ref{tab:mp-thermal-results}可知，高负载转低负载工况的安全余量最小。该工况的采样峰温为 48.30599\,℃，连续温度上界为 48.31750\,℃，与温度上限仅相差 0.00250\,℃。持续高负载时，算法在 49.60\,℃ 的温限下获得了可行方案。将温限降至 49.55\,℃ 后，搜索未得到可行方案，无法据此排除其他设备映射和执行时序满足约束的可能。
 
-表中四类任务工况的连续温度上界比采样峰温高约 6.98\,℃。由式\eqref{eq:mp-thermal-slope-upper-bound}可知，将所有热节点共用的变化率上界用于各监测节点时，上界可能偏保守。一旦区间上界已经低于温限，算法便无需继续细分以逼近连续峰温。因此，上界与采样峰温的差值反映了连续峰温估计的上下界间隔。
+\FloatBarrier
 
-% results/calls.csv 中 PHHI 的 4 个环境温度受控工况。空闲平衡入口两次 winner 相同。
-环境温度也会影响同一调度方案下的能耗。在持续高负载、空闲热平衡初始状态和 80\,℃ 温限下，将环境温度由 25\,℃ 提高至 40\,℃，两次求得的设备映射、运行频率和执行时刻完全相同，但系统总能耗由 122.783\,J 增加至 129.826\,J。由于工作状态没有变化，参考功耗对应的能耗相同，增加的能耗来自温度相关功耗。在带有相同历史负载的另一组实验中，两种环境温度下的系统总能耗分别为 132.963\,J 和 140.436\,J。此时两次所得调度方案也有变化，能耗差异同时受到温度和调度决策的影响。
+由表\ref{tab:mp-thermal-results}可知，五个工况的连续温度上界均低于相应温限。其中，高负载转低负载工况的安全余量最小，为 0.00250\,℃。四类任务工况的采样峰温与连续温度上界相差约 6.98\,℃，这是由于变化率上界具有一定的保守性；当区间温度上界已低于温限时，无需继续细分以逼近连续峰温。
 
-\subsection{系统总能耗对比}
-\label{subsec:mp-energy-results}
+选取相对截止时间为 25\,ms 的八场景四类任务交替任务流，绘制各监测节点在整个调度窗口内的温度变化，结果如图\ref{fig:mp-exp-temperature-trace}所示。图中竖直虚线表示各场景的分界时刻，温度曲线由最终调度方案在各功耗事件端点的温度计算得到。
 
-为比较不同任务分配和调频策略的能耗，选取四种文献方法，按第\ref{sec:mp-system}节的平台模型和任务约束进行适配。各方法独立生成调度方案，使用相同的请求释放序列、初始条件和电热模型进行完整电热评价。对比方法保留各自搜索过程中的温度判断，对最终得到的方案再按算法\ref{alg:mp-evaluate}所述的连续温度检验方法独立复核。
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{assets/ch03/ch03_exp_temperature_trace.pdf}
+  \bicaption{八场景交替任务流中各监测节点的温度变化}{Temperature variations of monitored nodes in an eight-scenario alternating workload}
+  \label{fig:mp-exp-temperature-trace}
+\end{figure}
+\FloatBarrier
 
-Zhou 等\cite{zhou2018thermalmp}将异构处理器及其频率档位组织为虚拟处理器。本文的适配方法按请求释放顺序考察可用的加速器与频率组合，根据静态能耗估计和截止时间进行分配。Li 等\cite{li2019tempenergy}联合考虑温度和能耗进行任务分配和频率调整。对应的适配方法在分配时考虑温度对能耗的影响，再按执行顺序逆向利用请求的剩余时间降低频率。两种方法对任务流进行分配的扫描次数上限分别为 24 和 12。
+由图\ref{fig:mp-exp-temperature-trace}可知，在历史负载形成的初始热状态下，各节点温度随场景切换而起伏，总体逐渐降低，且在场景切换处保持连续。不同节点的温度变化与其任务执行状态及热耦合关系有关。该方案的采样峰温为 70.818\,℃，连续温度上界为 70.944\,℃，满足 80\,℃ 的连续温度约束。
 
-McGowen 等\cite{mcgowen2024cauws}提出的 CAuWS 通过时间与资源约束协调异构处理单元上的任务执行。本文按每组 4 或 8 个请求划分任务流，采用混合整数线性规划逐组安排请求，各组继承前一组结束时的加速器占用和运行频率。Niknafs 等\cite{niknafs2025temperature}根据预测负载进行运行时资源管理。其适配方法在每次请求到达时保留已经开始的操作，结合随后 1 或 4 个请求的释放信息，重新安排尚未执行的请求。
+除正式对比工况外，本文还开展了临界温限、交替负载热压力、留出工况及受控实验。共计 127 条工况记录（115 组不同输入），其中 121 条获得可行方案，3 条入口热历史无效，2 条已证不可行，1 条在给定预算内未找到可行方案。对 121 条可行记录，依据最终调度方案重新划分功耗事件区间并采用增广矩阵指数独立复核，均通过连续温度检验。两个已证不可行工况分别受限于四类任务在紧截止时间下的 GPU 可用时间及两类任务高负载下的总计算容量。
 
-本文将上述四种适配方法分别记为 Zhou、Li、CAuWS 和 Niknafs。各方法沿用各自的搜索范围。例如，CAuWS 的每次局部规划限时为 2\,s，Niknafs 的调度决策仅利用有限的未来请求信息，MixedPrefix 则利用完整的请求释放序列。各方法的可用信息和实际计算量存在差异。下文在上述平台及实验条件下比较各适配方法的能耗表现。
+\textbf{（4）关键机制的有效性分析}\quad\label{subsec:mp-stage-results} 首先，在实际模板及频率组合下，比较五档负载上限分别枚举与一次枚举所需处理的有效配额数量。进一步选取两场景轻载、八场景重载和八场景四类任务交替三种任务流，比较第二阶段优化前后的系统总能耗。各场景持续 5\,s，前两种任务流的相对截止时间为 35\,ms，后一种为 25\,ms。实验结果如图\ref{fig:mp-exp-mechanisms}所示。
 
-对于对比方法 $b$，记其与 MixedPrefix 均得到可行方案的工况集合为 $\mathcal I_b$。设工况 $i$ 下两种方法得到的系统总能耗分别为 $E_{b,i}$ 和 $E_{\mathrm{MP},i}$，则 MixedPrefix 相对于方法 $b$ 的平均节能率为
-\begin{equation}
-  \overline{\rho}_b=\frac{1}{|\mathcal I_b|}
-  \sum_{i\in\mathcal I_b}
-  \frac{E_{b,i}-E_{\mathrm{MP},i}}{E_{b,i}}\times100\% .
-  \label{eq:mp-average-saving}
-\end{equation}
-对未得到可行方案的工况，单独统计求解状态。为避免各方法可行工况不同影响比较，进一步取五种方法均得到可行方案的工况，按同一公式计算节能率。
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{assets/ch03/ch03_exp_mechanisms.pdf}
+  \bicaption{分类配额枚举及细粒度优化的实验结果}{Experimental results of quota enumeration and fine-grained optimization}
+  \label{fig:mp-exp-mechanisms}
+\end{figure}
+\FloatBarrier
 
-% Exact localstudy/tables/comparison.csv；沿用已复核的独立适配结果，按同一请求日历重新汇总。
+由图\ref{fig:mp-exp-mechanisms}(a) 可知，在 76 种不同模板的 2092 个通过单请求检查的频率组合中，分别枚举各档负载限制内的有效配额，共需处理 737684325 个配额，其中包含跨档重复的配额。采用一次枚举方法后，仅需处理最宽负载上限内的 169675694 个配额，减少约 77.00\%，各档筛选所得代表配额保持不变。
 
-\begin{table}[!htb]
-  \centering\wuhao
-  \setlength{\tabcolsep}{5pt}
-  \renewcommand{\arraystretch}{1.18}
-  \bicaption{MixedPrefix 相对四种独立适配方法的平均节能率}{Mean energy savings of MixedPrefix over four independently adapted methods}
-  \label{tab:mp-independent-energy}
-  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
-    \toprule
-    对比方法 & 双方可行工况数 & 双方可行时（\%） & 五种方法均可行时（\%） \\
-    \midrule
-    Zhou & 77 & 23.483 & 19.028 \\
-    Li & 81 & 15.803 & 10.219 \\
-    CAuWS & 63 & 3.514 & 3.492 \\
-    Niknafs & 67 & 7.505 & 6.745 \\
-    \bottomrule
-  \end{tabular*}
-\end{table}
+在多场景联合搜索过程中，三种任务流分别检查了 364、384 和 128 个完整组合，进入完整电热评价的初始方案数分别为 20、13 和 20。八场景重载任务流达到候选检查次数上限，但进入完整电热评价的初始方案数较少，说明场景拼接后的资源占用限制了时序可行的组合数量。
 
-如表\ref{tab:mp-independent-energy}所示，在 88 个正式对比工况中，MixedPrefix 在 85 个工况下得到可行方案，四种对比方法分别在 77、81、63 和 67 个工况下得到可行方案，这些工况均包含在 MixedPrefix 的可行工况中。五种方法均可行的工况共 59 个。在这 59 个工况中，相对于 Zhou 和 Li 的平均节能率分别为 19.028\% 和 10.219\%，较双方可行时有所降低。这说明比较平均节能率时，需要同时考虑参与统计的工况范围。
-
-\subsection{关键机制的有效性分析}
-\label{subsec:mp-stage-results}
-
-本节分别考察分类配额的搜索效率、逐层筛选后的初始方案及细粒度优化效果。
-
-\textbf{（1）分类配额的搜索效率}\quad 在实际模板及频率组合下，进一步比较分档重复枚举与一次枚举所需考察的配额数量。
-
-在 76 种不同模板的 2092 个通过单请求检查的频率组合中，分别统计五档负载上限下的有效配额数量，累计为 737\,684\,325 个，其中包括在不同负载档中重复出现的配额。采用第\ref{subsec:mp-class-quota-analysis}节的一次枚举方法后，只需处理最宽负载上限内的 169\,675\,694 个配额，减少约 77.00\%，各档筛选所得代表配额保持不变。
-
-% Exact 冷启动记录：cold.csv、cold9.csv。
-\textbf{（2）多场景联合搜索过程}\quad 选取规模及任务组成不同的三种任务流，考察初始方案的形成过程及第二阶段优化带来的能耗变化。每个场景持续 5\,s。两场景轻载任务流在两个场景中均采用低负载，八场景重载任务流在各场景均采用高负载，二者的相对截止时间均为 35\,ms。八场景交替任务流含四类任务，任务需求向量 $(62,50,15,13)$ 和 $(17,15,55,53)$ 交替出现，相对截止时间为 25\,ms。
-
-八场景重载任务流中，各场景的局部配置需要依次组合，组合数量随场景数增加。采用第\ref{subsec:mp-cross-scene-combination-search}节的逐层筛选方法，每次扩展仅基于上一层保留的组合。三种任务流分别检查了 364、384 和 128 个完整组合，进入完整电热评价的初始方案数分别为 20、13 和 20。八场景重载任务流达到候选检查次数上限，但初始方案数较少，反映出场景拼接后资源占用对候选时序的限制。各任务流均选取 4 种设备映射进入第二阶段优化。
-
-\textbf{（3）细粒度频率与时序优化效果}\quad 三种任务流均在第一阶段获得了可行方案。表\ref{tab:mp-refinement-energy}以各自初始可行方案中的最低系统总能耗为基准，比较第二阶段优化前后的能耗变化。
-
-% Exact 补测 README 与 cold9.csv；初始最低值只在可行初始方案中统计。
+三种任务流均在第一阶段获得了可行方案，各选取 4 种设备映射进入第二阶段优化。图\ref{fig:mp-exp-mechanisms}(b) 给出了相对于初始可行方案中最低系统总能耗的节能率，优化前后的具体能耗见表\ref{tab:mp-refinement-energy}。
 
 \begin{table}[H]
   \centering\wuhao
@@ -195,49 +209,32 @@ McGowen 等\cite{mcgowen2024cauws}提出的 CAuWS 通过时间与资源约束协
   \end{tabular*}
 \end{table}
 
-八场景交替任务流的能耗降幅最大，系统总能耗减少了 16.472\,J。在该任务流中，两个相邻场景的请求总释放速率均为每秒 140 个，但各类请求所占比例不同。固定设备映射和设备内执行顺序后，第二阶段仍可利用各请求的时间余量，调整其运行频率和执行时刻，进一步降低能耗。
 
-上述结果表明，细粒度优化能够在固定设备映射的条件下进一步降低能耗；其优化范围仍受设备内执行顺序、资源占用和截止时间限制。
+由图\ref{fig:mp-exp-mechanisms}(b) 及表\ref{tab:mp-refinement-energy}可知，三种任务流在第二阶段分别降低能耗 1.037\%、1.800\% 和 5.319\%。其中，八场景交替任务流的能耗降幅最大，系统总能耗减少了 16.472\,J。在该任务流中，两个相邻场景的请求总释放速率均为每秒 140 个，但各类请求所占比例不同。固定设备映射和设备内执行顺序后，第二阶段仍可利用各请求的时间余量，调整运行频率和执行时刻，进一步降低能耗。
 
-\textbf{（4）不同组合筛选规则下的细粒度优化效果}\quad 为考察不同组合筛选规则与第二阶段优化的关系，下面单独分析 MixedPrefix 原 Core 版本中两组共享局部候选的对照结果。两组均采用统一频率、分类配额和交织分配生成局部调度配置。一组根据稳态温度与参考能耗筛选组合，另一组根据场景间传递的预测热状态筛选组合。对每种筛选方式，分别考察直接选取可行方案和进一步采用原版本的细粒度频率与时序优化两种情况。该组对照的候选检查上限为 1536 次，待优化映射数上限仍为 4。结果如表\ref{tab:mp-shared-energy}所示。
+\textbf{（5）不同任务流规模下的性能分析}\quad 设单个场景的持续时间为 5\,s，构造包含 3、4 和 8 个场景的任务流。选取五种工况，分别为低、高负载交替变化的空闲热平衡和历史负载初始状态工况、历史负载初始状态下的持续高负载工况，以及两类、四类任务比例交替变化工况。其中，两类任务比例变化时任务需求向量 $(76,44)$ 与 $(48,72)$ 交替出现，四类任务比例变化时任务需求向量 $(62,50,15,13)$ 与 $(17,15,55,53)$ 交替出现。两类和四类任务的相对截止时间分别为 35\,ms 和 25\,ms。为考察散热条件较差时的交替负载，前两种工况的外部热阻和温度相关功耗系数分别取基础值的 1.1 倍和 1.5 倍。同一组内仅改变场景数量。各方法的系统总能耗如图\ref{fig:mp-exp-scale}所示。
 
-% baseline_summary.csv，formal/all 的 CAuWS-based 与 Niknafs-based 及对应 +joint 行。
-
-\begin{table}[!htb]
-  \centering\wuhao
-  \renewcommand{\arraystretch}{1.16}
-  \bicaption{共享局部候选时原 Core 版本相对各对照方案的平均节能率}{Mean energy savings of the original Core with a common local candidate construction}
-  \label{tab:mp-shared-energy}
-  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
-    \toprule
-    组合筛选依据 & 共同可行工况数 & 直接选取（\%） & 加入第二阶段优化（\%） \\
-    \midrule
-    稳态温度与参考能耗 & 85 & 2.156 & 0.193 \\
-    场景间预测热状态 & 85 & 2.144 & 0.179 \\
-    \bottomrule
-  \end{tabular*}
-\end{table}
-
-在相同的 85 个工况上，两组对照采用细粒度频率与时序优化后，原 Core 相对两组对照的平均节能率均降至 0.2\% 以下。以 $10^{-7}$\,J 为能耗相等的判定容差，两种加入第二阶段优化的对照各有 4 个工况优于原 Core。两组对照加入第二阶段后均缩小了与原 Core 的能耗差距，说明频率与时序优化可以改善不同组合筛选规则所得的初始方案。本组实验沿用原 Core 版本的组合筛选规则和候选检查上限，用于分析该版本中第二阶段优化的作用。
-
-\subsection{算法求解效率分析}
-\label{subsec:mp-runtime}
-
-% Exact 补测 exact_add/tables/cold.csv、cold9.csv；独立入口 Linux 单线程串行批次。
-在搭载 AMD EPYC 9V74 处理器的 Linux 主机上，采用 Python 3.12.16、NumPy 1.26.4、SciPy 1.13.1 和 Numba 0.61.2 进行单线程求解。对上述三种任务流分别串行求解 3 次，每次使用新进程。从调用求解程序至返回调度结果计时，计入初始化、首次即时编译和求解过程，不计进程启动、模块加载、结果写入及事后独立复核的时间。
-
-三种任务流的求解时间统计结果如图\ref{fig:mp-cold-runtime}所示。
-
-\begin{figure}[H]
+\begin{figure}[!htbp]
   \centering
-  \includegraphics[width=.94\linewidth]{assets/ch03/ch03_core_runtime.pdf}
+  \includegraphics[width=\linewidth]{assets/ch03/ch03_exp_scale.pdf}
+  \bicaption{不同场景数量下各算法的系统总能耗}{System energy of the algorithms under different numbers of scenarios}
+  \label{fig:mp-exp-scale}
+\end{figure}
+\FloatBarrier
+
+由图\ref{fig:mp-exp-scale}可知，各方法的系统总能耗总体随场景数量增多而增加。MixedPrefix 在上述 15 个工况下均获得可行方案，Zhou、Li、CAuWS 和 Niknafs 分别在 11、12、6 和 9 个工况下获得可行方案。在持续高负载工况中，场景数量从 3 增至 8 时，MixedPrefix 的系统总能耗由 207.044\,J 增至 552.895\,J，而 Li 由 279.311\,J 增至 746.767\,J。四类任务比例变化的八场景工况下，MixedPrefix 的系统总能耗为 293.203\,J，低于四种对比方法的相应结果。
+
+\label{subsec:mp-runtime}为分析算法实际求解开销，在搭载 AMD EPYC 9V74 处理器的 Linux 主机上，采用 Python 3.12.16、NumPy 1.26.4、SciPy 1.13.1 和 Numba 0.61.2 进行单线程求解。对前述两场景轻载、八场景重载和八场景交替任务流分别串行求解 3 次，每次使用新进程。从调用求解程序至返回调度结果计时，计入初始化、首次即时编译和求解过程，不计进程启动、模块加载、结果写入及事后独立复核的时间。求解时间统计结果如图\ref{fig:mp-cold-runtime}所示。
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{assets/ch03/ch03_exp_runtime.pdf}
   \bicaption{三种任务流的求解时间中位数与范围}{Median and range of solution times for three workloads}
   \label{fig:mp-cold-runtime}
 \end{figure}
+\FloatBarrier
 
-图\ref{fig:mp-cold-runtime}中，实心点表示中位数，线段两端分别表示最短和最长用时。两场景轻载任务流的求解时间中位数为 8.358\,s。两种八场景任务流的中位数分别为 11.767\,s 和 11.018\,s。八场景交替任务流的候选检查次数较少，但仍需筛选四类任务的配额，对 20 个初始方案进行完整电热评价，并对 4 种设备映射优化频率与时序。在该任务流上，局部调度配置构造、完整任务流的时序检验与电热评价、细粒度频率与时序优化三个环节的用时中位数分别为 2.585、2.722 和 2.790\,s。因此，仅凭完整组合的检查次数难以估计总求解时间。
-
-三种任务流共 9 次求解的最长用时为 11.938\,s。不同任务流的求解时间与组合扩展次数、温度检验细分次数等因素有关。算法搜索时间上限为 600\,s。
+图\ref{fig:mp-cold-runtime}中，柱形高度为求解时间的中位数，线段两端分别表示最短和最长用时。三种任务流求解时间的中位数分别为 8.358、11.767 和 11.018\,s，9 次求解的最长用时为 11.938\,s。八场景交替任务流的完整组合检查次数少于两场景轻载任务流，但仍需筛选四类任务的配额，并进行完整电热评价和细粒度频率与时序优化。因此，算法求解开销不仅与任务流规模有关，还受到任务组成及候选配置的影响。
 
 \FloatBarrier
 \section{本章小结}
@@ -246,3 +243,4 @@ McGowen 等\cite{mcgowen2024cauws}提出的 CAuWS 通过时间与资源约束协
 针对连续热约束下的多场景异构推理节能调度问题，本章提出了 MixedPrefix 算法。第一阶段通过分类配额与逐层筛选搜索设备映射，第二阶段利用动态规划优化频率与执行时刻，从满足时序和连续温度约束的方案中选取系统总能耗最低者。
 
 在 88 个正式对比工况中，MixedPrefix 在 85 个工况下获得可行方案，另有 2 个工况的入口热历史无效，1 个工况已证不可行。在五种方法均可行的 59 个工况上，MixedPrefix 相对四种独立适配方法的平均节能率为 3.492\% 至 19.028\%。三种代表性任务流在第二阶段分别降低能耗 1.037\%、1.800\% 和 5.319\%，求解时间中位数分别为 8.358、11.767 和 11.018\,s。下一章将研究如何降低求解开销，以便更早获得低能耗可行方案。
+

@@ -51,8 +51,41 @@ hatches=["","//","\\\\","..","xx"]
 # Use serif Latin and Song-like CJK. Fall back to the fonts installed on the plotting machine.
 available={f.name for f in font_manager.fontManager.ttflist}
 latin=next((n for n in ["Times New Roman","Liberation Serif","DejaVu Serif"] if n in available),"DejaVu Serif")
-chinese=next((n for n in ["SimSun","Noto Serif CJK SC","Noto Serif CJK JP"] if n in available),None)
-if chinese is None:raise RuntimeError("Install a Song/serif CJK font before generating Chinese-labelled figures.")
+# XeLaTeX/PDF viewers must receive a genuine TrueType face, not a CFF/OTF
+# face declared as TrueType. Convert the installed Noto Serif SC glyphs to
+# quadratic outlines using the same approach as the chapter's existing figures.
+from fontTools.ttLib import TTCollection, TTFont
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.pens.cu2quPen import Cu2QuPen
+font_temp=tempfile.TemporaryDirectory()
+def chinese_font(dest):
+    source=Path(subprocess.check_output(["fc-match","-f","%{file}","Noto Serif CJK SC:style=Regular"],text=True))
+    if source.suffix.lower()==".ttc":
+        selected=next(f for f in TTCollection(source).fonts if "Noto Serif CJK SC" in f["name"].getDebugName(1))
+    else:
+        selected=TTFont(source)
+    # Include all non-ASCII characters in the script's chart labels, and ASCII.
+    chars={chr(i) for i in range(32,127)}|{c for c in Path(__file__).read_text(encoding="utf-8") if ord(c)>127}
+    cmap={c:g for c,g in selected.getBestCmap().items() if chr(c) in chars}
+    if not all(ord(c) in cmap for c in chars if '\u4e00'<=c<='\u9fff'):
+        raise RuntimeError("Missing Chinese glyphs from the installed SC font")
+    gs=selected.getGlyphSet(); order=[".notdef"]+sorted(set(cmap.values())-{".notdef"})
+    glyphs={}
+    for n in order:
+        pen=TTGlyphPen(gs)
+        gs[n].draw(Cu2QuPen(pen,max_err=.7,reverse_direction=True))
+        glyphs[n]=pen.glyph()
+    fb=FontBuilder(selected["head"].unitsPerEm,isTTF=True)
+    fb.setupGlyphOrder(order);fb.setupCharacterMap(cmap);fb.setupGlyf(glyphs)
+    fb.setupHorizontalMetrics({g:selected["hmtx"][g] for g in order})
+    fb.setupHorizontalHeader(ascent=selected["hhea"].ascent,descent=selected["hhea"].descent)
+    fb.setupNameTable({"familyName":"Noto Serif CJK SC Experiment Subset","styleName":"Regular","uniqueFontIdentifier":"NotoSerifCJKSCExperiment","fullName":"Noto Serif CJK SC Experiment Subset","psName":"NotoSerifCJKSCExperiment"})
+    fb.setupOS2(sTypoAscender=selected["OS/2"].sTypoAscender,sTypoDescender=selected["OS/2"].sTypoDescender,usWinAscent=selected["OS/2"].usWinAscent,usWinDescent=selected["OS/2"].usWinDescent)
+    fb.setupPost()
+    face=dest/"NotoSerifCJKSCExperiment.ttf";fb.save(face);return face
+face=chinese_font(Path(font_temp.name));font_manager.fontManager.addfont(str(face))
+chinese=font_manager.FontProperties(fname=str(face)).get_name()
 plt.rcParams.update({"font.family":[latin,chinese],"font.size":10,"axes.labelsize":10.2,"xtick.labelsize":9.5,"ytick.labelsize":9.5,
  "legend.fontsize":9.2,"axes.linewidth":0.75,"axes.unicode_minus":False,"lines.linewidth":1.15,"lines.markersize":4.4,
  "xtick.direction":"in","ytick.direction":"in","xtick.major.size":3,"ytick.major.size":3,"pdf.fonttype":42,
@@ -79,7 +112,7 @@ def line_group(ax,tags,x):
     ax.set_ylim(bottom=0)
     ax.yaxis.set_major_locator(MaxNLocator(5))
 # 1: entire 18-case primary load grid (missing are explicitly marked).
-fig,axes=plt.subplots(2,1,figsize=(6.25,5.15),sharex=True,sharey=True)
+fig,axes=plt.subplots(2,1,figsize=(6.25,4.45),sharex=True,sharey=True)
 x=np.arange(9); w=.158
 for ax,z,cap in zip(axes,"IW",["(a) 空闲热平衡初始状态","(b) 历史负载初始状态"]):
     tags=[f"P{i}{j}{z}" for i in "LMH" for j in "LMH"]
@@ -92,15 +125,15 @@ for ax,z,cap in zip(axes,"IW",["(a) 空闲热平衡初始状态","(b) 历史负�
 axes[-1].set_xlabel("前后场景负载组合")
 bar_handles=[Patch(facecolor=colors[i],edgecolor="#303030",linewidth=.5,alpha=.83,hatch=hatches[i],label=names[i]) for i in range(5)]
 legends(fig,bar_handles,loc=(.5,.995))
-fig.subplots_adjust(top=.89,bottom=.11,left=.105,right=.99,hspace=.33)
+fig.subplots_adjust(top=.875,bottom=.125,left=.105,right=.99,hspace=.40)
 save(fig,"ch03_exp_load")
 # 2: three matched deadline scans, same method order. Missing points left blank.
-fig=plt.figure(figsize=(6.25,4.95));gs=fig.add_gridspec(2,2)
+fig=plt.figure(figsize=(6.25,3.95));gs=fig.add_gridspec(2,2)
 ax1=fig.add_subplot(gs[0,0]);ax2=fig.add_subplot(gs[0,1],sharey=ax1);ax3=fig.add_subplot(gs[1,:])
 for ax,p,ds,cap in [(ax1,"D1_",[25,30,35,40],"(a) 两类任务流 I"),(ax2,"D2_",[25,30,35,40],"(b) 两类任务流 II"),(ax3,"same_flow_",[19,20,21,22,23,24],"(c) 四类任务流")]:
     line_group(ax,[p+str(x) for x in ds],ds);sub(ax,cap);axstyle(ax,xlabel="相对截止时间（ms）")
 ax1.set_ylim(0,205);ax2.set_ylabel("");ax3.set_ylim(0,105)
-legends(fig,loc=(.5,.995));fig.subplots_adjust(top=.88,bottom=.12,left=.115,right=.985,wspace=.27,hspace=.55)
+legends(fig,loc=(.5,.995));fig.subplots_adjust(top=.865,bottom=.14,left=.115,right=.985,wspace=.27,hspace=.69)
 save(fig,"ch03_exp_deadline")
 # 3: environment temperature controlled experiment and thermal-limit experiment.
 fig,axs=plt.subplots(1,2,figsize=(6.25,2.6))
@@ -201,7 +234,7 @@ def thermal_trace():
     # All event endpoints, no smoothing. Thin vector paths (not a thermal certificate).
     return ts/10000,z[:,obs]+35,c["limit_C"],sec,scenes
 ts,T,limit,sec,scenes=thermal_trace()
-fig,ax=plt.subplots(figsize=(6.25,3.15))
+fig,ax=plt.subplots(figsize=(6.25,2.65))
 for i,(name,co,sty) in enumerate(zip(["CPU","GPU","NPU","PVA","DRAM","$S_2$"],["#444444","#A13D39","#426D99","#5B8758","#B28A3C","#77718D"],["--","-","-","-.",":",(0,(6,2,1,2))])):
     ax.plot(ts,T[:,i],color=co,linestyle=sty,linewidth=.86,label=name)
 for i in range(1,scenes): ax.axvline(i*sec,color="#999999",linewidth=.55,linestyle=":",zorder=0)
@@ -209,7 +242,7 @@ ax.axhline(limit,color="#151515",linestyle=(0,(6,3)),linewidth=.95,label="温度
 ax.set_xticks(range(0,scenes*sec+1,sec));ax.set_xlim(0,ts[-1]);ax.set_ylim(np.floor(T.min()/5)*5-1,limit+2)
 axstyle(ax,ylabel="温度（℃）",xlabel="时间（s）",grid=False)
 ax.legend(loc="lower center",bbox_to_anchor=(.5,1.0),ncol=4,frameon=False,columnspacing=1.15,handlelength=2)
-fig.subplots_adjust(left=.105,right=.99,bottom=.16,top=.80)
+fig.subplots_adjust(left=.105,right=.99,bottom=.19,top=.77)
 save(fig,"ch03_exp_temperature_trace")
 # 5: exact enumeration count and energy decrease due to refinement.
 fig,axs=plt.subplots(1,2,figsize=(6.25,2.8))
@@ -224,7 +257,7 @@ bars=ax.bar(range(3),vals,width=.55,color=["#7597AD","#7A9D72","#B67B54"],edgeco
 ax.bar_label(bars,fmt="%.3f",padding=3,fontsize=9);ax.set_ylim(0,6.25);ax.set_xticks(range(3),["两场景\n轻载","八场景\n重载","八场景\n交替"]);axstyle(ax,ylabel="第二阶段节能率（%）");sub(ax,"(b) 频率与时序优化")
 fig.subplots_adjust(left=.12,right=.985,bottom=.22,top=.88,wspace=.42);save(fig,"ch03_exp_mechanisms")
 # 6: all 15 scene-count cases. Five panels with a single shared legend.
-fig,axs=plt.subplots(3,2,figsize=(6.25,5.95),sharex=True,sharey=True)
+fig,axs=plt.subplots(3,2,figsize=(6.25,4.80),sharex=True,sharey=True)
 for ax,p,cap in zip(axs.flat,["alternate","hot","heavy","ratio","four_mix"],["(a) 交替负载（空闲入口）","(b) 交替负载（历史入口）","(c) 持续高负载","(d) 两类任务比例变化","(e) 四类任务比例变化"]):
     line_group(ax,[f"{p}_{n}" for n in [3,4,8]],[3,4,8]);sub(ax,cap);axstyle(ax,xlabel="场景数量");ax.tick_params(labelbottom=True,labelleft=True);ax.set_ylim(0,800)
     ax.set_yticks([0,200,400,600,800])
@@ -232,7 +265,7 @@ axs.flat[-1].axis("off")
 # Put legend in unused panel, preserving data panel sizes and avoiding overlap.
 handles=[Line2D([0],[0],color=colors[i],marker=marks[i],linestyle=styles[i],label=names[i],markerfacecolor="white" if i else colors[i],markeredgewidth=.8) for i in range(5)]
 axs.flat[-1].legend(handles=handles,loc="center",frameon=True,edgecolor="#666666",ncol=1,handlelength=3.1,labelspacing=.65)
-fig.subplots_adjust(top=.95,bottom=.075,left=.105,right=.985,wspace=.43,hspace=.54)
+fig.subplots_adjust(top=.95,bottom=.09,left=.105,right=.985,wspace=.40,hspace=.78)
 save(fig,"ch03_exp_scale")
 # 7: count summary is deliberately kept in a table; runtime includes all three cold repeats.
 fig,ax=plt.subplots(figsize=(6.25,2.65))

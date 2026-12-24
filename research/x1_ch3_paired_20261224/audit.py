@@ -77,6 +77,15 @@ def verify(r,a,t,c):
         assert r['history']['safe']==(r['status']!='invalid_history')
         assert len(r['certs'])<=24 and len(r['search'].get('joint_results',[]))<=4
         assert r['search'].get('screen_attempts',0)<=384
+    for attempt in r.get('attempts',[]):
+        if attempt.get('why')=='invalid_device_or_switch':
+            rejected=np.asarray(attempt['rejected_plan'])
+            assert rv.digest(rejected)==attempt['rejected_hash'] and 'certificate' not in attempt
+            try:
+                rv.ledger(jobs,rejected,H,cl,key)
+            except ValueError as exc:
+                assert str(exc)=='device or switch conflict'
+            else:raise AssertionError('rejected schedule unexpectedly passed independent validation')
     for arm,z in branches(r):
         row=dict(tag=t,arm=arm,status=z['status'],jobs_hash=h,winner=z['winner'],inlet_C=inlet,history_endpoint_max_C=past)
         w=z['winner'];v=z['certificate']

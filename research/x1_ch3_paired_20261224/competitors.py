@@ -87,6 +87,22 @@ def run(t,c,a):
         def submit(p,rec):
             if p is not None:
                 key=rv.digest(p)
+                if a=='cauws' and key not in certs:
+                    try:
+                        cm.validate(j,p,H,cl)
+                    except AssertionError:
+                        conflicts=[]
+                        for u in range(2):
+                            f0,e0,prev=int(cl[u]),0,-1
+                            for i in sorted((i for i,q in enumerate(p) if int(q[0]>=8)==u),key=lambda i:p[i,1]):
+                                f,b,e=map(int,p[i])
+                                need=e0+5*int(f0!=f)
+                                if b<need:conflicts.append([u,prev,i,b,need])
+                                f0,e0,prev=f,e,i
+                        if not conflicts:raise
+                        rec.update(why='invalid_device_or_switch',conflicts=conflicts,rejected_hash=key,rejected_plan=p)
+                        z['attempts'].append(rec)
+                        return
                 if key not in certs:certs[key]=score(p,c,j,H,cl,ini)
                 v=certs[key];rec['certificate']=v
                 if v['safe'] and (z['winner'] is None or (v['J'],key)<(z['certificate']['J'],z['winner'])):z.update(winner=key,plan=p,certificate=v)

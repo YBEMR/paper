@@ -1,0 +1,91 @@
+--- a/joiner.py
++++ b/repair.py
+@@ -1,7 +1,4 @@
+-"""Experimental Guard extension. The code after the BEGIN/END block is
+-also inherited. bench.py checks that removing that block restores the
+-pinned solve() function byte for byte, apart from trailing whitespace.
+-"""
++"""Experimental extension of the pinned Bridge solver. See change.diff."""
+ import time,hashlib
+ from functools import lru_cache
+ from method import s,e,x,cm,st,local,np,px,pf,formal,rescue,Reference
+@@ -38,7 +35,7 @@
+     row['join']=log
+     cut=len(md[0][ms[0][path[0]]])
+     for op,v in variants(j,u,cut):
+-        if row['checks']>=384:break
++        if row['checks']>=NORMAL:break
+         log['tried'].append(op)
+         row['checks']+=1
+         p,ok=cm.replay(j,v,H,cl)
+@@ -47,7 +44,35 @@
+             yield p
+             return
+ 
++# Timed experiment. Keep the existing budget and reserve two replays only
++# while there is no timing-feasible plan. No threshold on load or scene count.
++NORMAL=384-2
++
++def retry(j,H,cl,first,row):
++    """Fastest clock on each assigned device. Reroute only the first miss."""
++    u,previous=first
++    v=np.where(u<8,7,11)  # Fastest legal GPU and DLA modes in this X1 table.
++    log=dict(before=row['checks'],raised=int(np.count_nonzero(u!=v)),
++             reused=False,miss=None,timed=False)
++    row['retry']=log
++    if np.array_equal(u,v):
++        p,ok=previous,False  # First path already failed at the highest clocks.
++        log['reused']=True
++    else:
++        row['checks']+=1
++        p,ok=cm.replay(j,v,H,cl)
++    if not ok:
++        # replay() leaves the unserved suffix zero. Every job has positive duration.
++        i=int(np.count_nonzero(p[:,2]))
++        log['miss']=i
++        v[i]=11 if v[i]<8 else 7
++        row['checks']+=1
++        p,ok=cm.replay(j,v,H,cl)
++    log['timed']=bool(ok)
++    if ok:yield p
++
+ def solve(c,arm):
++    assert arm=='Guard'
+     s.trialcache.clear()
+     start=time.process_time()
+     wall=time.perf_counter()
+@@ -97,11 +122,15 @@
+     beam=M.beam('R8',384)
+     row['local']=len(M.trials)
+     assert row['local']<=8*len(ms) and len(beam)<=384
++    first=None
+     def screen():
++        nonlocal first
+         for _,path,_,_,_ in beam:
++            if row['checks']>=NORMAL and not cert:break
+             row['checks']+=1
+             u=np.concatenate([d[m[i]]for i,m,d in zip(path,ms,md)])
+             p,ok=cm.replay(j,u,H,cl)
++            if first is None and not ok:first=(u,p)
+             if ok:yield p
+     stream=screen()
+     def assess(p):
+@@ -133,12 +162,17 @@
+         row['resume']=True
+         take(2)  # Keep the iterator, the two previous certificates and the original budget.
+     # BEGIN boundary
+-    if not row['initial'] and len(ms)==2 and e.K==2 and beam and row['checks']<384:
++    if not row['initial'] and len(ms)==2 and e.K==2 and beam and row['checks']<NORMAL:
+         tick=time.process_time_ns()
+         stream=bridge(j,H,cl,ms,md,beam[0][1],row)
+         take(1)
+         row['extra_ns']=time.process_time_ns()-tick
+     # END boundary
++    if not row['initial'] and first is not None:
++        tick=time.process_time_ns()
++        stream=retry(j,H,cl,first,row)
++        take(1)
++        row['retry_ns']=time.process_time_ns()-tick
+     if not row['initial']:return finish('timing')
+     assert len({cert[k]['mapping']for k in row['initial']})==len(row['initial'])
+     safe=[k for k,z in cert.items()if z['safe']]

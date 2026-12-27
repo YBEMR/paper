@@ -873,38 +873,50 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 \end{equation}
 \end{samepage}
 
-每固定一组前 $K-1$ 类配额，按式\eqref{eq:mp-quota-last-range}计算末类配额区间。记各区间内的整数总数为 $Q_{\mathrm{legal}}$。当类别数、负载档数和每档保留数量固定时，每个配额只需常数次比较和更新。因此配额枚举与合并的最坏时间复杂度为 $O(Q)$。
+每固定一组前 $K-1$ 类配额，按式\eqref{eq:mp-quota-last-range}计算末类配额区间。记各区间内的整数总数为 $Q_{\mathrm{legal}}$。枚举时分别记录参考增量能耗最低和最大设备负载最小的配额。任务类别数固定时，每个配额只需常数次比较和更新，故枚举与筛选的时间复杂度为 $O(Q_-+Q_{\mathrm{legal}})$，最坏情况下为 $O(Q)$，辅助空间复杂度为 $O(1)$。
+
+每种频率组合下至多选取两个配额，各考察四种相位组合，故至多对八种设备映射进行局部时序检验。
+
+若场景的候选局部配置集合为空，则补充构造设备映射。设模板含 $n_{\mathrm{tpl}}$ 个请求，每次分配后至多保留两个状态，每个状态仅考察两种分配方式，故状态扩展与回溯的时间和辅助空间复杂度均为 $O(n_{\mathrm{tpl}})$。所得映射仍需通过局部时序检验。
 
 \textbf{（2）多场景组合搜索}\par\nopagebreak[4]
 
-设场景 $s$ 含 $n_s$ 个请求及 $m_s=|\mathcal M_s|$ 个局部配置，令 $M=\sum_s m_s$。第 $s$ 层实际生成的组合数为 $B_s$，满足 $B_1=m_1$ 且 $B_s\leq Wm_s$。构造或比较长度为 $s$ 的配置序列至多需要 $O(s)$ 的时间，仅保存相邻两层的组合，因而组合扩展规模由搜索宽度和各场景的候选数共同限制。表中取热网络维数固定、映射编号为固定字长，散列表按平均查找开销计；若直接存储逐请求的位向量，则还需计入其存储与比较开销。
+设场景 $s$ 含 $n_s$ 个请求及 $m_s=|\mathcal M_s|$ 个局部配置。对各局部配置进行设备映射编码需 $O(\sum_{s=1}^S n_sm_s)$ 的时间。各配置的参考系统能耗已在构造时求得，组合扩展时仅需累加新配置对应的评分。
 
-记调度窗口内的网格点数为 $N_H=H/\Delta t+1$，单个请求的最大相对截止时间对应的网格长度为 $W_d$。计入后处理占用表的初始化和发生冲突时的逐网格顺延，构造一次完整时序需 $O(N_H+n(W_d+1))$ 的时间。局部调度配置构造还需分别对各配额与相位组合执行模板内的时序检验。
+记第 $s$ 层实际生成的组合数为 $B_s$，则 $B_1=m_1$，当 $s\geq 2$ 时，$B_s\leq Wm_s$。设备映射编号按固定字长计算，散列表按平均查找开销计算。构造或比较长度为 $s$ 的配置序列至多需 $O(s)$ 的时间，故逐层扩展、排序与筛选的时间复杂度为 $O(\sum_{s=1}^S sB_s\log(B_s+1))$。仅保存相邻两层的组合，辅助空间复杂度为 $O(\max_s sB_s)$。
+
+记调度窗口内的网格点数为 $N_H=H/\Delta t+1$，单个请求的最大相对截止时间对应的网格长度为 $W_d$，请求总数为 $n$。计入后处理占用表的初始化和发生冲突时的逐网格顺延，构造一次完整执行时序需 $O(N_H+n(W_d+1))$ 的时间和 $O(N_H+n)$ 的辅助空间。逐层筛选后至多考察 $\min\{W,N_{\mathrm{chk}}\}$ 个完整组合，选取至多 $N_{\mathrm{init}}$ 个设备映射不同的初始调度方案。
 
 \textbf{（3）细粒度频率与时序优化}\par\nopagebreak[4]
 
-任务类别、设备档位和时间网格给定时，节能量表可在各方案之间复用。对每个初始方案，按请求查表并累加的时间复杂度为 $O(n)$。
+对每个初始调度方案，根据加速器的初始温度计算各运行状态下的近似功耗，并根据另一加速器的执行时序确定后处理可用时段。任务类别数和频率档位数固定时，上述预处理需 $O(N_H+n)$ 的时间。
 
-对每个待优化方案，预先计算累计温差积分和后处理可用时段均需 $O(N_H)$ 的时间和空间。设加速器 $u$ 上的请求数为 $n_u$，可选频率数为 $M_u$，每个请求的主推理完成时间窗至多覆盖 $W_u$ 个网格点。利用前缀最小值后，单加速器动态规划的时间复杂度由 $O(n_uW_u^2M_u^2)$ 降至 $O(n_uW_uM_u^2)$。按执行时刻整理设备内顺序另需 $O(n_u\log(n_u+1))$ 的时间。两台加速器依次求解，可复用回溯表。
+设加速器 $u$ 上的请求数为 $n_u$，可选频率数为 $M_u$，每个请求的主推理完成时间窗至多覆盖 $W_u$ 个网格点，则每个请求至多对应 $W_uM_u$ 个状态。直接按式\eqref{eq:mp-dp-energy-recurrence}递推时，每个状态至多需遍历 $W_uM_u$ 个前驱状态。利用式\eqref{eq:mp-dp-prefix-minimum}中的前缀最小值后，仅需比较各前驱频率下的最小代价，单加速器动态规划的时间复杂度由 $O(n_uW_u^2M_u^2)$ 降至 $O(n_uW_uM_u^2)$。
+
+相邻两层的状态代价占用 $O(W_uM_u)$ 的空间。计入回溯所需的最优前驱记录，辅助空间复杂度为 $O(n_uW_uM_u)$。按执行时刻整理设备内请求顺序另需 $O(n_u\log(n_u+1))$ 的时间。GPU 和 NPU 依次求解，可复用回溯表。
 
 \textbf{（4）完整电热评价}\par\nopagebreak[4]
 
-记一次完整电热评价涉及的功耗事件区间数为 $N_{\mathrm{evt}}$，细分生成的子区间数为 $N_{\mathrm{sub}}$。热网络维数固定时，事件排序、状态传播和区间检验的时间开销合计为 $O(n\log(n+1)+N_{\mathrm{evt}}+N_{\mathrm{sub}})$。事件轨迹和区间转移矩阵所需的存储空间至多随事件数线性增长，细分时还需保存递归路径。表\ref{tab:mp-algorithm-complexity}汇总了主要环节的计算复杂度。
+记一次完整电热评价涉及的功耗事件区间数为 $N_{\mathrm{evt}}$，细分生成的子区间数为 $N_{\mathrm{sub}}$。热网络维数固定时，事件排序、状态传播和区间检验共需 $O(n\log(n+1)+N_{\mathrm{evt}}+N_{\mathrm{sub}})$ 的时间。计入事件轨迹、区间转移矩阵及区间细分所需的存储空间，辅助空间复杂度为 $O(n+N_{\mathrm{evt}}+N_{\mathrm{sub}})$。
 
-\begin{table}[!tbp]
+对每个初始调度方案，分别在优化前后进行完整电热评价，故需评价的不同方案数量不超过 $2N_{\mathrm{init}}$。表\ref{tab:mp-algorithm-complexity}汇总了算法主要环节的计算复杂度。
+
+\begin{table}[!htbp]
   \centering\wuhao
-  \setlength{\tabcolsep}{4pt}
-  \renewcommand{\arraystretch}{1.18}
+  \setlength{\tabcolsep}{3pt}
+  \renewcommand{\arraystretch}{1.08}
   \bicaption{算法主要环节的计算复杂度}{Computational complexity of the main algorithmic steps}
   \label{tab:mp-algorithm-complexity}
   \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}l l l@{}}
     \toprule
     \textbf{主要环节} & \textbf{时间复杂度} & \textbf{辅助空间复杂度} \\
     \midrule
-    配额枚举与合并 & $O(Q_-+Q_{\mathrm{legal}})$ & $O(1)$ \\
-    局部配置评分与映射编码 & $O(\sum_s (K+n_s)m_s)$ & $O(M)$ \\
+    配额枚举与筛选 & $O(Q_-+Q_{\mathrm{legal}})$ & $O(1)$ \\
+    补充设备映射构造 & $O(n_{\mathrm{tpl}})$ & $O(n_{\mathrm{tpl}})$ \\
     逐层组合与筛选 & $O(\sum_s sB_s\log(B_s+1))$ & $O(\max_s sB_s)$ \\
+    单次完整时序构造 & $O(N_H+n(W_d+1))$ & $O(N_H+n)$ \\
     单加速器动态规划 & $O(n_uW_uM_u^2)$ & $O(n_uW_uM_u)$ \\
+    单次完整电热评价 & $O(n\log(n+1)+N_{\mathrm{evt}}+N_{\mathrm{sub}})$ & $O(n+N_{\mathrm{evt}}+N_{\mathrm{sub}})$ \\
     \bottomrule
   \end{tabular*}
 \end{table}

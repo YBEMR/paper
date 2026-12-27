@@ -727,7 +727,9 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 \subsection{基于动态规划的细粒度频率与时序优化}
 \label{subsec:mp-thermal-aware-dp}
 
-第一阶段采用场景内同一加速器统一频率的方式，未能充分利用各请求不同的时间余量。为进一步降低系统能耗，本文固定各请求的执行设备及设备内执行顺序，解除统一频率限制，联合优化各请求的运行频率和执行时刻。为降低求解复杂度，本文沿用初始方案的温度轨迹估算设备能耗，并在另一加速器执行时序给定的条件下，采用动态规划依次优化两个加速器。
+第一阶段采用场景内同一加速器统一频率的方式，未能充分利用各请求不同的时间余量。为进一步降低系统能耗，本文固定各请求的执行设备及设备内执行顺序，解除统一频率限制，联合优化各请求的运行频率和执行时刻。
+
+考虑到温度对设备功耗的影响，本文根据加速器的初始温度估算不同运行状态下的设备能耗，并在另一加速器执行时序给定的条件下，采用动态规划依次优化两个加速器。
 
 \textbf{（1）单设备优化问题与状态表示}\par\nopagebreak[4]
 
@@ -752,20 +754,16 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 \textbf{（2）状态转移与动态规划递推}\par\nopagebreak[4]
 
-将初始方案中加速器 $u$ 的温度轨迹记为 $\widehat T_u(t)$，按时间网格对该温度轨迹进行插值，定义累计温差积分为
+由式\eqref{eq:mp-temperature-dependent-power}可知，加速器在不同运行状态下的功耗与其温度有关。由于加速器的温度随请求执行过程不断变化，若在每次状态转移时均求解电热耦合方程，则需要考虑不同执行路径对应的热状态演化，增大动态规划的求解开销。
+
+为此，本文采用调度窗口起点处加速器的初始温度估算状态转移过程中的设备能耗。记加速器 $u$ 的初始温差为 $\theta_u(0)=T_u(0)-T_{\mathrm{ref}}$，以 $m$ 表示空闲状态或第 $k$ 类请求的主推理状态，则加速器 $u$ 以频率 $f$ 在时间区间 $[a,b)$ 内处于状态 $m$ 时的近似能耗为
 \begin{equation}
-  I_u(t)=\int_0^t
-  \left[\widehat T_u(\xi)-T_{\mathrm{ref}}\right]\,\mathrm d\xi.
-  \label{eq:mp-dp-temperature-integral}
-\end{equation}
-该积分按网格采用梯形公式计算。根据前述功耗模型，记 $m$ 为空闲状态或第 $k$ 类请求的主推理状态，则加速器 $u$ 以频率 $f$ 在时间区间 $[a,b)$ 内处于状态 $m$ 时的近似能耗为
-\begin{equation}
-  \begin{aligned}
-    E_m(a,b;f)={}&P_{u,m}^{\mathrm{ref}}(f)(b-a)\\
-    &+\beta_{u,m}(f)[I_u(b)-I_u(a)].
-  \end{aligned}
+  E_m(a,b;f)=
+  \left[P_{u,m}^{\mathrm{ref}}(f)+\beta_{u,m}(f)\theta_u(0)\right](b-a).
   \label{eq:mp-dp-interval-energy}
 \end{equation}
+
+其中，$P_{u,m}^{\mathrm{ref}}(f)$ 和 $\beta_{u,m}(f)$ 分别为加速器在相应运行状态下的参考功耗和温度相关功耗系数。初始温度由调度窗口开始前的运行历史确定。
 
 在上述能耗模型下，考虑从前驱状态 $(t',f')$ 到当前状态 $(t,f)$ 的转移。记频率切换时长为 $\sigma=t_{\mathrm{sw}}(f',f)$，若当前请求的主推理开始时刻为 $s$，则须满足 $t'+\sigma\leq s$。
 
@@ -780,7 +778,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 如图\ref{fig:mp-dp-transition-timing}所示，状态转移的能耗由三个部分组成，即前一请求完成至当前请求开始期间的空闲能耗、频率切换增量能耗以及当前请求的主推理能耗。其中，空闲能耗按照原频率 $f'$ 计算，频率切换期间另计切换增量能耗。
 
-由于设备内执行顺序、另一加速器的执行时序及温度轨迹均已给定，到达同一状态的不同路径具有相同的后续可行选择和近似转移代价，因此仅需保留累计能耗最小的路径。
+由于设备内执行顺序、另一加速器的执行时序及加速器初始温度均已给定，在上述近似能耗模型下，到达同一状态的不同路径具有相同的后续可行选择和转移代价，因此仅需保留累计能耗最小的路径。
 
 动态规划的递推关系为
 \begin{equation}
@@ -800,7 +798,10 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 \textbf{（3）基于前缀最小值的状态转移加速}\par\nopagebreak[4]
 
-为减少状态转移过程中对可行前驱状态的重复遍历，定义加速器在频率 $f$ 下的累计空闲能耗为 $A_f(t)=E_{\mathrm{idle}}(0,t;f)$，则相邻请求之间的空闲能耗可表示为 $E_{\mathrm{idle}}(t',s;f')=A_{f'}(s)-A_{f'}(t')$。
+为减少状态转移过程中对可行前驱状态的重复遍历，定义加速器在频率 $f$ 下的累计空闲能耗为 $A_f(t)=E_{\mathrm{idle}}(0,t;f)$，则相邻请求之间的空闲能耗可表示为
+\[
+  E_{\mathrm{idle}}(t',s;f')=A_{f'}(s)-A_{f'}(t').
+\]
 
 对于给定的前驱频率 $f'$ 和当前状态 $(t,f)$，$A_{f'}(s)$ 与频率切换增量能耗均与 $t'$ 无关。因此，将上述空闲能耗表达式代入式\eqref{eq:mp-dp-energy-recurrence}，与前驱完成时刻 $t'$ 有关的最小化问题可表示为
 \begin{equation}
@@ -811,7 +812,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 通过按时间顺序预先计算式\eqref{eq:mp-dp-prefix-minimum}中的前缀最小值，状态转移时只需查询截至 $s-\sigma$ 的最小值，即可获得相应频率下的最优可行前驱状态。
 
-利用前缀最小值后，每个状态只需对前驱频率进行比较，避免重复遍历可行前驱时刻。完成全部请求的状态递推后，计入最后一个请求完成至调度窗口结束期间的空闲能耗，回溯总代价最小的路径，即得在另一加速器执行时序及温度轨迹给定条件下的单设备离散优化问题的最优解。单设备优化过程如算法\ref{alg:mp-single-dp}所示。
+利用前缀最小值后，每个状态只需对前驱频率进行比较，避免重复遍历可行前驱时刻。完成全部请求的状态递推后，计入最后一个请求完成至调度窗口结束期间的空闲能耗，回溯总代价最小的路径，即可得到在设备内执行顺序及另一加速器执行时序给定条件下，采用上述近似能耗模型的单设备离散优化问题的最优解。单设备优化过程如算法\ref{alg:mp-single-dp}所示。
 
 \begin{algorithm}[H]
   \caption{单设备动态规划频率与时序优化}
@@ -823,14 +824,16 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \renewcommand{\algorithmicensure}{\textbf{输出：}}
     \algrenewcommand\alglinenumber[1]{\normalfont #1}
     \begin{algorithmic}[1]
-    \Require 加速器 $u$ 的请求序列、另一加速器的执行时序及初始方案温度轨迹
+    \Require 加速器 $u$ 的请求序列、初始运行状态及另一加速器的执行时序
     \Ensure 加速器 $u$ 上各请求优化后的频率与执行时刻
-    \State 计算 $I_u(t)$、$A_f(t)$ 及后处理可用时段
-    \State $F_j(t,f)\gets+\infty$；$F_0(0,f_u^{(0)})\gets0$
+    \State 根据初始温度及式\eqref{eq:mp-dp-interval-energy}确定各运行状态下的近似功耗
+    \State 计算累计空闲能耗 $A_f(t)$ 及后处理可用时段
+    \State $F_j(t,f)\gets+\infty$，$F_0(0,f_u^{(0)})\gets0$
     \For{$j=1,\ldots,n_u$}
       \State 对各前驱频率计算 $F_{j-1}(t',f')-A_{f'}(t')$ 的前缀最小值
       \For{满足时序及后处理互斥条件的状态 $(t,f)$}
-        \State 由式\eqref{eq:mp-dp-energy-recurrence}查询前缀最小值，更新 $F_j(t,f)$
+        \State 按式\eqref{eq:mp-dp-prefix-minimum}查询各前驱频率对应的前缀最小值
+        \State 根据式\eqref{eq:mp-dp-energy-recurrence}更新 $F_j(t,f)$
         \State 记录最优可行前驱状态
       \EndFor
     \EndFor
@@ -843,30 +846,9 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 \textbf{（4）细粒度优化过程}\par\nopagebreak[4]
 
-由于不同初始方案中各请求的时间余量不同，初始能耗较低的方案不一定具有较好的最终节能效果。因此，本文综合考虑初始方案的系统总能耗及其进一步降频的节能潜力，筛选待优化方案。
+对于第一阶段获得的初始调度方案 $\boldsymbol x\in\mathcal X_{\mathrm{init}}$，本文首先固定 NPU 的执行时序，调用算法\ref{alg:mp-single-dp}优化 GPU 上各请求的运行频率与执行时刻，再依据更新后的 GPU 执行时序优化 NPU。两个加速器的优化过程均采用各自在调度窗口起点处的温度估算设备能耗。
 
-对于场景 $s$ 内释放的请求 $i$，其后处理完成时刻至截止时刻的剩余时间为 $d_i-c_i-\delta_{\mathrm{post}}$。考虑到同一加速器上的请求可能竞争空闲时间，本文根据设备负载比例折减该剩余时间，得到请求主推理及频率切换的估计可用时长：
-\begin{equation}
-  \widehat w_i=(c_i-s_i)
-  +\left[1-\frac{L_{u_i}(\boldsymbol q_s)}{T_{\mathrm{tpl}}}\right]
-  (d_i-c_i-\delta_{\mathrm{post}}).
-  \label{eq:mp-refinement-available-time}
-\end{equation}
-
-对于运行在加速器 $u$ 上的第 $k$ 类请求，在给定当前频率 $f$ 和可用时长 $w$ 的条件下，从满足主推理与频率切换时长限制的频率中，计算参考增量能耗与切换增量能耗之和的最小值。将当前频率下的参考增量能耗减去该最小值，得到预计节能量 $B_{k,u}(f,w)$。
-
-由此，从初始方案的系统总能耗中扣除各请求的预计节能量，得到方案筛选评分：
-\begin{equation}
-  \Psi(\boldsymbol x)=E_{\mathrm{sys}}(\boldsymbol x)
-  -\sum_{i=1}^{n}B_{k_i,u_i}(f_i,\widehat w_i).
-  \label{eq:mp-mapping-optimization-priority}
-\end{equation}
-
-对于通过连续温度检验的初始方案，依据上述评分优先选取设备映射不同的方案进行优化；若初始方案均未通过温度检验，则优先优化采样峰温较低的时序可行方案。
-
-记筛选出的待优化方案按筛选次序组成列表 $\mathcal L_{\mathrm{opt}}$。对于其中的方案，首先固定 NPU 的执行时序，调用算法\ref{alg:mp-single-dp}优化 GPU 上各请求的频率与时刻；再依据更新后的 GPU 时序优化 NPU。两次动态规划均采用初始方案的温度轨迹估算能耗。
-
-完成两个加速器的优化后，重新检验完整执行时序，并根据电热耦合模型计算调整后的系统总能耗和连续温度轨迹。
+由于初始温度难以反映整个任务流执行过程中的温度变化，动态规划所得的近似设备能耗与实际运行过程中的设备能耗可能存在差异。因此，完成两个加速器的优化后，本文重新检验完整执行时序，并根据第\ref{subsec:mp-electrothermal-model}节所述的电热耦合模型计算调整后的系统总能耗和连续温度轨迹。
 
 两个阶段中通过时序和连续温度检验的方案构成集合 $\mathcal X_{\mathrm{safe}}$。若 $\mathcal X_{\mathrm{safe}}\neq\varnothing$，则最终调度方案为
 \begin{equation}
@@ -875,7 +857,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
   \label{eq:mp-best-certified-solution}
 \end{equation}
 
-由于可行的初始方案直接参与最终比较，只要第一阶段已获得可行方案，最终调度方案的系统总能耗便不会高于其中的最低值。若未获得可行方案，则报告相应的求解状态。
+由于可行的初始方案直接参与最终比较，只要第一阶段已获得可行方案，最终调度方案的系统总能耗便不会高于其中的最低值。若未获得可行方案，则根据是否具有不可行性证明，分别报告已证不可行或在给定搜索范围内未找到可行方案。
 
 \FloatBarrier
 \subsection{算法复杂度分析}

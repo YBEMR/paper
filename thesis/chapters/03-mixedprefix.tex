@@ -634,48 +634,22 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 \subsection{基于逐层筛选的多场景联合搜索}
 \label{subsec:mp-cross-scene-combination-search}
 
-局部配置的时序检验仅针对单个模板，且参考系统能耗不反映场景间的热状态演化。为获得整个任务流的初始调度方案，本文对各场景的局部配置进行联合搜索，依据近似能耗评分逐层筛选，并对完整组合进行时序检验与电热评价。
+局部配置的时序检验仅针对单个任务模板，未考虑场景间的资源占用及热状态演化。因此，各场景的局部配置即使均通过时序检验，组合后仍可能无法满足整个任务流的时序与温度约束。为获得整个任务流的初始调度方案，本文对各场景的局部配置进行联合搜索，依据参考系统能耗逐层筛选配置组合，并对完整组合进行时序检验与电热评价。
 
-\textbf{（1）局部配置评分}
+\textbf{（1）基于累计参考能耗的逐层筛选}\par\nopagebreak[4]
 
-为避免在组合搜索过程中反复构造完整执行时序并求解电热耦合方程，本文根据各处理单元的平均功耗构造局部配置评分，以快速评价不同配置组合的能耗特性。
+设任务流包含 $S$ 个场景，场景 $s$ 的候选局部配置集合为 $\mathcal M_s$，则所有局部配置的组合数量为 $N_{\mathrm{comb}}=\prod_{s=1}^{S}|\mathcal M_s|$。随着场景数量的增加，逐一构造各配置组合的完整执行时序并求解电热耦合方程将产生较大的计算开销。
 
-对于场景 $s$ 的局部配置 $\eta_s\in\mathcal M_s$，记第 $k$ 类请求在加速器 $u$ 上的计算负载占模板时长的比例为 $\rho_{k,u}=n_{k,u}\tau_{k,u}(f_u)/T_{\mathrm{tpl}}$。
+在局部调度配置的构造过程中，已根据式\eqref{eq:mp-local-reference-energy}计算各配置的参考系统能耗。为减少组合搜索过程中的重复计算，本文利用该能耗对配置组合进行评分。
 
-根据各类请求的计算负载比例，得到加速器 $u$ 的平均参考功耗和平均温度系数：
+对于前 $s$ 个场景构成的部分组合 $(\eta_1,\ldots,\eta_s)$，其中 $\eta_j\in\mathcal M_j$，考虑到场景内任务模板的重复执行，其累计评分为
 \begin{equation}
-  \begin{aligned}
-    \bar P_u^{\mathrm{ref}}
-    &=P_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^{K}\rho_{k,u}\Delta P_{k,u}(f_u),\\
-    \bar\beta_u
-    &=\beta_u^{\mathrm{idle}}(f_u)+\sum_{k=1}^{K}\rho_{k,u}
-    \left[\beta_{k,u}^{\mathrm{act}}(f_u)-\beta_{k,u}^{\mathrm{idle}}(f_u)\right].
-  \end{aligned}
-  \label{eq:mp-scene-average-accelerator-power}
-\end{equation}
-
-类似地，根据模板内预处理和后处理的增量能耗计算 CPU 的平均参考功耗，其余参数沿用前述功耗模型的设定。
-
-将各节点的平均参考功耗及校准后的温度系数分别组成向量 $\bar{\boldsymbol p}_s^{\mathrm{ref}}$ 和 $\bar{\boldsymbol\beta}_s$，统一采用任务流的初始温差 $\boldsymbol\theta(0)$ 计算局部配置的近似能耗评分：
-\begin{equation}
-  C_s(\eta_s)=T_{\mathrm{sc}}\left[
-  \boldsymbol 1^{\mathsf T}\bar{\boldsymbol p}_s^{\mathrm{ref}}
-  +\bar{\boldsymbol\beta}_s^{\mathsf T}\boldsymbol\theta(0)+P_{\mathrm{ext}}
-  \right].
-  \label{eq:mp-scene-static-score}
-\end{equation}
-
-由此，每个局部配置的评分只需计算一次。对于前 $s$ 个场景构成的部分组合 $(\eta_1,\ldots,\eta_s)$，其累计评分为
-\begin{equation}
-  C(\eta_1,\ldots,\eta_s)=\sum_{j=1}^{s}C_j(\eta_j).
+  C(\eta_1,\ldots,\eta_s)=\frac{T_{\mathrm{sc}}}{T_{\mathrm{tpl}}}
+  \sum_{j=1}^{s}E_{\mathrm{loc}}^{\mathrm{ref}}(\eta_j).
   \label{eq:mp-scene-cumulative-score}
 \end{equation}
 
-因此，组合扩展时只需累加新配置的评分，无需求解对应的热状态轨迹。
-
-\textbf{（2）基于累计评分的逐层筛选}
-
-设任务流包含 $S$ 个场景，则所有局部配置的组合数量为 $N_{\mathrm{comb}}=\prod_{s=1}^{S}|\mathcal M_s|$。
+其中，$T_{\mathrm{sc}}/T_{\mathrm{tpl}}$ 为每个场景内任务模板的重复次数。由于各局部配置的参考系统能耗均已确定，组合扩展时只需累加新配置对应的评分，无需求解对应的温度轨迹。
 
 为限制组合搜索规模，本文将每个场景对应为一个搜索层，按照场景顺序逐层扩展和筛选候选组合。以包含三个场景的任务流为例，其搜索过程如图\ref{fig:mp-layerwise-screening}所示。
 
@@ -684,53 +658,31 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
   \includegraphics[width=.98\linewidth]{assets/ch03/ch03_layerwise_screening.pdf}
   \bicaption{多场景配置组合的逐层筛选示意图}{Illustration of layer-wise screening of multi-scenario configuration combinations}
   \label{fig:mp-layerwise-screening}
+  \par\smallskip
+  \parbox{.96\linewidth}{\centering\wuhao\setlength{\baselineskip}{13pt}图中各场景下方的数值为局部配置评分，评分与搜索宽度均为示意值。\par}
 \end{figure}
 
-如图\ref{fig:mp-layerwise-screening}所示，搜索从空组合开始，每进入一个新的场景，将上一层保留的组合与当前场景的候选配置逐一拼接，并计算各扩展组合的累计评分。根据累计评分对组合进行筛选，使每层保留的组合数量不超过给定的搜索宽度 $W$，从而避免搜索空间随场景数量呈乘积式增长。
+如图\ref{fig:mp-layerwise-screening}所示，搜索从空组合开始，每进入一个新的场景，将上一层保留的组合与当前场景的候选配置逐一拼接，并根据式\eqref{eq:mp-scene-cumulative-score}计算各扩展组合的累计评分。根据累计评分对组合进行筛选，使每层保留的组合数量不超过给定的搜索宽度 $W$，从而限制后续各层需要考察的组合数量。
 
-由于后续优化在固定设备映射的条件下进行，仅按累计评分筛选可能使候选组合集中于少数映射。因此，每层优先保留评分较低且设备映射不同的组合，再按评分次序补足候选数量。
+由于不同频率组合下的局部配置可能具有相同的设备映射，仅按累计评分筛选可能使保留的组合集中于少数设备映射。而第二阶段的频率与时序优化在固定设备映射的条件下进行，无法改变各请求的执行设备。因此，本文在每层优先保留累计评分较低且设备映射不同的组合。若保留的组合数量不足 $W$，则从其余组合中按累计评分升序依次补充，直至达到搜索宽度或所有组合均已保留。
 
-\textbf{（3）完整时序检验与电热评价}
+完成全部场景的组合扩展与筛选后，得到整个任务流的候选配置组合。
 
-逐层筛选所得完整组合还需考虑场景间实际的资源占用及热状态演化。本文按累计评分依次考察完整组合，重新构造整个任务流的执行时序，按式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检验时序约束。共享后处理资源的互斥性通过排序并检查相邻主推理完成时刻的间隔进行检验，再从时序可行的组合中兼顾评分与映射差异，得到初始调度方案集合 $\mathcal X_{\mathrm{init}}$。
+\textbf{（2）完整时序检验与电热评价}\par\nopagebreak[4]
 
-对初始方案，按式\eqref{eq:mp-thermal-energy-transition}计算各功耗事件区间的末端状态，再按式\eqref{eq:mp-interval-temperature-upper-bound}检验连续温度约束，具体过程如算法\ref{alg:mp-evaluate}所示。
+由于前一场景内释放的请求可能在后一场景开始后仍未执行完毕，后一场景中部分请求的执行时刻将受到前一场景资源占用情况的影响。因此，各场景局部执行时序的直接拼接难以保证整个任务流满足时序约束。
 
-\begin{algorithm}[H]
-  \caption{调度方案的电热评价与可行性检验}
-  \label{alg:mp-evaluate}
-  \centering\wuhao
-  \begin{minipage}{.97\linewidth}
-    \setlength{\baselineskip}{13.8pt}
-    \renewcommand{\algorithmicrequire}{\textbf{输入：}}
-    \renewcommand{\algorithmicensure}{\textbf{输出：}}
-    \algrenewcommand\alglinenumber[1]{\normalfont #1}
-    \begin{algorithmic}[1]
-    \Require 调度方案 $\boldsymbol x$、入口热状态、温限 $T_{\max}$
-    \Ensure 检验状态；时序可行时的能耗、温度轨迹、采样峰温及通过检验的温度上界
-    \State 按式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检验时序
-    \State \algorithmicif\ 时序不可行 \algorithmicthen\ \Return 时序不可行状态
-    \State 划分功耗事件区间，按式\eqref{eq:mp-thermal-energy-transition}传播状态并计算 $E_{\mathrm{sys}}(\boldsymbol x)$
-    \For{各功耗事件区间 $[t_\ell,t_{\ell+1})$}
-      \State $T_\ell^{\mathrm{sam}}\gets$ 区间端点最高监测温度；更新采样峰温
-      \State 按式\eqref{eq:mp-interval-temperature-upper-bound}计算温度上界 $U_\ell$
-      \If{$T_\ell^{\mathrm{sam}}-T_{\max}>10^{-8}\,\text{℃}$}
-        \State 标记超温
-      \ElsIf{$T_{\max}-U_\ell\geq10^{-7}\,\text{℃}$}
-        \State 标记区间通过
-      \ElsIf{$h_\ell<\Delta t/1024$}
-        \State 标记数值未决
-      \Else
-        \State 计算中点热状态，对两个子区间递归执行上述检验
-      \EndIf
-    \EndFor
-    \State 汇总区间检验状态，仅当所有区间通过时判为温度可行
-    \State \Return 检验状态、能耗、温度轨迹、采样峰温及通过检验的温度上界
-    \end{algorithmic}
-  \end{minipage}
-\end{algorithm}
+对于逐层筛选所得的完整组合，本文按照累计评分升序依次进行考察。根据各局部配置确定请求的执行设备和运行频率，按照请求释放顺序重新构造整个任务流的执行时序。构造过程中，各加速器的可用时刻、当前运行频率及后处理资源的占用情况在场景切换时保持连续，并根据式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检验完整执行时序是否满足约束。
 
-通过时序和连续温度检验的初始方案组成集合 $\mathcal X_{\mathrm{safe}}$，并保留已评价方案的能耗与温度信息供第二阶段使用。组合扩展与时序检验均受搜索时间限制。联合搜索过程如算法\ref{alg:mp-search}所示。
+考虑到第二阶段将进一步优化各请求的运行频率与执行时刻，对于具有相同设备映射的多个配置组合，本文仅保留其中首个通过完整时序检验的方案。记时序可行的初始调度方案集合为 $\mathcal X_{\mathrm{init}}$。当已获得给定数量的不同设备映射，或候选组合检查次数、搜索时间中的任一项达到上限时，停止搜索。
+
+局部配置的参考系统能耗在给定参考温度下计算，且未考虑场景间的热状态演化，因而配置组合的累计评分仅用于搜索过程中的候选筛选。为确定初始调度方案的系统总能耗及温度可行性，还需对整个任务流进行电热评价。
+
+对于初始调度方案 $\boldsymbol x\in\mathcal X_{\mathrm{init}}$，根据各处理单元的执行状态划分功耗事件区间，从系统初始热状态出发，按式\eqref{eq:mp-thermal-energy-transition}依次计算各区间末端的热状态及累计能耗，由式\eqref{eq:mp-window-energy}得到整个调度窗口内的系统总能耗。
+
+在此基础上，根据式\eqref{eq:mp-interval-temperature-upper-bound}计算各功耗事件区间的温度上界。对于仅根据区间端点温度及温度上界尚不能判定是否满足温度约束的区间，按照第\ref{subsec:mp-electrothermal-model}节所述方法进一步细分并进行检验。仅当所有区间均通过温度检验时，判定该方案满足连续温度约束。
+
+将通过时序和连续温度检验的初始调度方案加入可行方案集合 $\mathcal X_{\mathrm{safe}}$，并保留其系统总能耗。对于尚未满足温度约束的初始调度方案，由于后续频率与时序优化仍可能改变其温度轨迹，本文同样将其纳入第二阶段的优化范围。多场景联合搜索的具体过程如算法\ref{alg:mp-search}所示。
 
 \begin{algorithm}[H]
   \caption{基于逐层筛选的多场景联合搜索}
@@ -743,24 +695,28 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \algrenewcommand\alglinenumber[1]{\normalfont #1}
     \begin{algorithmic}[1]
     \Require 各场景候选局部配置集合 $\mathcal M_s$、初始运行状态及搜索控制参数
-    \Ensure 初始方案集合 $\mathcal X_{\mathrm{init}}$、可行方案集合 $\mathcal X_{\mathrm{safe}}$ 及电热评价结果
+    \Ensure 初始调度方案集合 $\mathcal X_{\mathrm{init}}$、可行方案集合 $\mathcal X_{\mathrm{safe}}$ 及电热评价结果
     \State $\mathcal C_0\gets[()]$，$C(())\gets0$
-    \For{$s=1,\ldots,S$（受搜索时限约束）}
-      \State 按式\eqref{eq:mp-scene-static-score}计算 $C_s(\eta_s)$，$\eta_s\in\mathcal M_s$
-      \State $\mathcal C_s\gets[(\eta_1,\ldots,\eta_s)\mid(\eta_1,\ldots,\eta_{s-1})\in\mathcal C_{s-1},\ \eta_s\in\mathcal M_s]$
-      \State $C(\eta_1,\ldots,\eta_s)\gets C(\eta_1,\ldots,\eta_{s-1})+C_s(\eta_s)$
-      \State 按累计评分优先保留不同映射，再按评分次序补足 $\mathcal C_s$ 至多 $W$ 项
+    \For{$s=1,\ldots,S$}
+      \State 将 $\mathcal C_{s-1}$ 中各组合与 $\mathcal M_s$ 中各配置逐一拼接，得到 $\mathcal C_s$
+      \State 按式\eqref{eq:mp-scene-cumulative-score}计算各扩展组合的累计评分
+      \State 按累计评分升序优先保留设备映射不同的组合
+      \State 按评分次序补充其余组合，使 $\mathcal C_s$ 至多包含 $W$ 项
     \EndFor
-    \State 初始化时序可行候选池；$\mathcal X_{\mathrm{safe}}\gets\varnothing$
-    \For{在搜索时限内按累计评分考察 $\mathcal C_S$ 中至多 $N_{\mathrm{chk}}$ 项}
-      \State 重构完整执行时序
-      \State \algorithmicif\ 时序可行且非重复方案 \algorithmicthen\ 加入候选池
-      \State \algorithmicif\ 候选池达到 $N_{\mathrm{pool}}$ 项 \algorithmicthen\ \textbf{break}
+    \State $\mathcal X_{\mathrm{init}}\gets\varnothing$，$\mathcal X_{\mathrm{safe}}\gets\varnothing$
+    \For{在搜索时限内按累计评分升序考察 $\mathcal C_S$ 中至多 $N_{\mathrm{chk}}$ 项}
+      \State \algorithmicif\ 当前设备映射已在 $\mathcal X_{\mathrm{init}}$ 中出现 \algorithmicthen\ \textbf{continue}
+      \State 构造整个任务流的执行时序，得到方案 $\boldsymbol x$
+      \If{完整时序检验通过}
+        \State $\mathcal X_{\mathrm{init}}\gets\mathcal X_{\mathrm{init}}\cup\{\boldsymbol x\}$
+        \State \algorithmicif\ $|\mathcal X_{\mathrm{init}}|=N_{\mathrm{init}}$ \algorithmicthen\ \textbf{break}
+      \EndIf
     \EndFor
-    \State $\mathcal X_{\mathrm{init}}\gets$ 候选池中优先保留不同映射，再按原次序补足至多 $N_{\mathrm{init}}$ 项
     \For{$\boldsymbol x\in\mathcal X_{\mathrm{init}}$}
-      \State 电热评价 $(\boldsymbol x)$ 并记录结果（算法\ref{alg:mp-evaluate}）
-      \State \algorithmicif\ $\boldsymbol x$ 通过检验 \algorithmicthen\ $\mathcal X_{\mathrm{safe}}\gets\mathcal X_{\mathrm{safe}}\cup\{\boldsymbol x\}$
+      \State 计算系统总能耗及温度轨迹，检验连续温度约束
+      \If{温度检验通过}
+        \State $\mathcal X_{\mathrm{safe}}\gets\mathcal X_{\mathrm{safe}}\cup\{\boldsymbol x\}$
+      \EndIf
     \EndFor
     \State \Return $\mathcal X_{\mathrm{init}}$、$\mathcal X_{\mathrm{safe}}$ 及电热评价结果
     \end{algorithmic}

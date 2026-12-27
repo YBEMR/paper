@@ -2,25 +2,17 @@ name: Ch4 six-way independent validation
 on:
   push:
     branches: [x1-ch4-six-way-run-20261227]
-    paths: ['.github/workflows/x1-ch4-six-way-20261227.yml']
 permissions:
-  actions: read
   contents: read
 jobs:
-  verify:
+  compare:
     if: github.repository == 'YBEMR/paper'
-    timeout-minutes: 60
     runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52128320471
-          pattern: batch-*
-          merge-multiple: true
-          path: work
-      - name: Verify, replay and summarize
+      - name: Compare selected schedules under two BLAS kernels
         run: |
+          if ! grep -q -w avx512f /proc/cpuinfo; then echo 'AVX512 unavailable'; exit 0; fi
           set -eu
           git init -q bench
           git -C bench config core.autocrlf false
@@ -29,84 +21,4 @@ jobs:
           git -C bench sparse-checkout set --no-cone '/FORMAL_ALGORITHMS.json' '/research/formal_algorithm_registry/check_ch3.py' '/research/x1_ch4_six_way_20261227/' '/research/x1_ch4_lean_holdout_20261227/manifest.json' '/research/x1_ch4_lean_holdout_20261227/tables/paired.csv' '/research/x1_ch4_lean_holdout_20261227/runner.py' '/research/x1_ch4_lean_holdout_20261227/reduced.py'
           git -C bench checkout -q --detach FETCH_HEAD
           source bench/research/x1_ch4_six_way_20261227/prepare.sh
-          cd "$BENCH"
-          python -B records.py
-          mkdir -p tables/hosts
-          cp "$OUT"/host-*.txt tables/hosts/
-          python -B analyze.py
-          cat tables/summary.csv
-          head -n 5 tables/energy.csv
-          head -n 2 tables/acceleration.csv
-          REVIEW_CPUS=4 python -I -S -B review_winners.py
-          python -B sensitivity.py
-          cat tables/verification.csv
-          python -m pip install --only-binary=:all: --target="$X1_LIBS" --no-deps matplotlib==3.9.4 contourpy==1.3.1 cycler==0.12.1 fonttools==4.59.0 kiwisolver==1.4.8 packaging==25.0 pillow==11.3.0 pyparsing==3.2.3 python-dateutil==2.9.0.post0 six==1.17.0
-          if [ ! -f /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -qq -y --no-install-recommends fonts-noto-cjk
-          fi
-          PYTHONPATH="$X1_LIBS" python -B figures.py
-          sha256sum tables/*.csv tables/hosts/host-*.txt comparison.png savings.png records/*.jsonl.xz > RESULTS.sha256
-          sha256sum RESULTS.sha256
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: verified
-          path: |
-            bench/research/x1_ch4_six_way_20261227/records/*.jsonl.xz
-            bench/research/x1_ch4_six_way_20261227/tables/*.csv
-            bench/research/x1_ch4_six_way_20261227/tables/hosts/host-*.txt
-            bench/research/x1_ch4_six_way_20261227/comparison.png
-            bench/research/x1_ch4_six_way_20261227/savings.png
-            bench/research/x1_ch4_six_way_20261227/RESULTS.sha256
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
-  archive:
-    needs: verify
-    if: github.repository == 'YBEMR/paper' && github.ref == 'refs/heads/x1-ch4-six-way-run-20261227'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: verified
-          path: result
-      - name: Stage only validated files on the isolated run branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python3 -I -S - <<'PY'
-          import pathlib,hashlib
-          root=pathlib.Path('result')
-          wanted={'tables/'+x+'.csv' for x in 'summary panels energy six_common acceleration paired cauws_cores verification host_check wins shards'.split()}
-          wanted.update('records/batch%02d.jsonl.xz'%i for i in range(37))
-          wanted.update('tables/hosts/host-%d.txt'%i for i in range(12))
-          wanted.update(['savings.png','comparison.png'])
-          paths=list(root.rglob('*'))
-          assert all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in paths)
-          assert {str(p.relative_to(root)) for p in paths if p.is_file()}==wanted|{'RESULTS.sha256'}
-          expected={p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in wanted}
-          assert expected=={p:h for h,p in (l.split() for l in (root/'RESULTS.sha256').read_text().splitlines())}
-          PY
-          gh auth setup-git --hostname github.com
-          ref="refs/heads/x1-ch4-six-way-run-20261227"
-          git init -q repo
-          cd repo
-          git remote add origin https://github.com/YBEMR/paper.git
-          git fetch -q --depth=1 --filter=blob:none origin "$ref"
-          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
-          d=research/x1_ch4_six_way_20261227
-          git sparse-checkout set --no-cone '/.gitignore' "/$d/"
-          git checkout -q --detach FETCH_HEAD
-          cp -r ../result/. "$d/"
-          git add -- "$d"/RESULTS.sha256 "$d"/tables/*.csv "$d"/tables/hosts/host-*.txt "$d"/records/*.jsonl.xz "$d"/comparison.png "$d"/savings.png
-          test "$(git diff --cached --name-only | wc -l)" = 63
-          git diff --cached --stat
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -q -m "Archive six-way Ch4 measurements and independent validation from run 52128320471"
-          git push origin "HEAD:$ref"
+          python -B "$BENCH/kernel_check.py"

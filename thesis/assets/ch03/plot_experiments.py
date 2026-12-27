@@ -4,6 +4,7 @@ From repository root: python thesis/assets/ch03/plot_experiments.py
 Optionally provide --data DIR with the explicitly listed archived inputs (see DATA).
 For Figs. 3-11 through 3-13 include manifest.json, tables/paired.csv and tables/five_way.csv
 in DIR or keep these inputs in the repository as documented by plot_load.py, plot_deadline.py and plot_scenes.py.
+Fig. 3-14 uses manifest.json, tables/joint.csv and tables/calls2.csv.xz (see plot_joint.py).
 """
 import sys
 import argparse, gzip, hashlib, io, json, os, runpy, subprocess, tempfile
@@ -114,8 +115,8 @@ def line_group(ax,tags,x):
     ax.set_xticks(x)
     ax.set_ylim(bottom=0)
     ax.yaxis.set_major_locator(MaxNLocator(5))
-# Experiments 1 to 3 use the registered Lean data, not the old Exact panels.
-for script in ('plot_load.py', 'plot_deadline.py', 'plot_scenes.py'):
+# Experiments 1 to 4 use the registered Lean data, not the old Exact panels.
+for script in ('plot_load.py', 'plot_deadline.py', 'plot_scenes.py', 'plot_joint.py'):
     cmd = [sys.executable, str(Path(__file__).with_name(script)),
            '--repo', str(args.repo), '--out', str(args.out)]
     if args.data and (args.data / 'manifest.json').is_file():
@@ -231,7 +232,7 @@ axstyle(ax,ylabel="温度（℃）",xlabel="时间（s）",grid=False)
 ax.legend(loc="lower center",bbox_to_anchor=(.5,1.0),ncol=4,frameon=False,columnspacing=1.15,handlelength=2)
 fig.subplots_adjust(left=.105,right=.99,bottom=.19,top=.77)
 save(fig,"ch03_exp_temperature_trace")
-# 5: exact enumeration count and energy decrease due to refinement.
+# Archived Exact mechanisms figure (no longer used for experiment 4).
 fig,axs=plt.subplots(1,2,figsize=(6.25,2.8))
 ax=axs[0];templates=csv("templates.csv");base=templates[templates.arm=="Base"]
 assert len(base)==76 and base.pairs.sum()==2092 and base.visits.sum()==737684325

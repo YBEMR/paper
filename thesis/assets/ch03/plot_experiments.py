@@ -2,8 +2,8 @@
 """Rebuild chapter 3 figures from the frozen MixedPrefix records; does not run a scheduler.
 From repository root: python thesis/assets/ch03/plot_experiments.py
 Optionally provide --data DIR with the explicitly listed archived inputs (see DATA).
-For Figs. 3-11 and 3-12 include manifest.json, tables/paired.csv and tables/five_way.csv
-in DIR or keep these inputs in the repository as documented by plot_load.py and plot_deadline.py.
+For Figs. 3-11 through 3-13 include manifest.json, tables/paired.csv and tables/five_way.csv
+in DIR or keep these inputs in the repository as documented by plot_load.py, plot_deadline.py and plot_scenes.py.
 """
 import sys
 import argparse, gzip, hashlib, io, json, os, runpy, subprocess, tempfile
@@ -114,15 +114,15 @@ def line_group(ax,tags,x):
     ax.set_xticks(x)
     ax.set_ylim(bottom=0)
     ax.yaxis.set_major_locator(MaxNLocator(5))
-# Experiments 1 and 2 use the registered Lean data, not the old Exact panels.
-for script in ('plot_load.py', 'plot_deadline.py'):
+# Experiments 1 to 3 use the registered Lean data, not the old Exact panels.
+for script in ('plot_load.py', 'plot_deadline.py', 'plot_scenes.py'):
     cmd = [sys.executable, str(Path(__file__).with_name(script)),
            '--repo', str(args.repo), '--out', str(args.out)]
     if args.data and (args.data / 'manifest.json').is_file():
         cmd.extend(['--data', str(args.data)])
     subprocess.run(cmd, check=True)
 
-# 3: environment temperature controlled experiment and thermal-limit experiment.
+# Archived thermal figures (no longer used for experiment 3).
 fig,axs=plt.subplots(1,2,figsize=(6.25,2.6))
 ax=axs[0]
 temps=[25,35,40]

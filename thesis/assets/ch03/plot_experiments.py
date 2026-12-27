@@ -5,6 +5,7 @@ Optionally provide --data DIR with the explicitly listed archived inputs (see DA
 For Figs. 3-11 through 3-13 include manifest.json, tables/paired.csv and tables/five_way.csv
 in DIR or keep these inputs in the repository as documented by plot_load.py, plot_deadline.py and plot_scenes.py.
 Fig. 3-14 uses manifest.json, tables/joint.csv and tables/calls2.csv.xz (see plot_joint.py).
+Figs. 3-15 and 3-16 use the Lean thermal cases and paired data (see plot_temperature.py).
 """
 import sys
 import argparse, gzip, hashlib, io, json, os, runpy, subprocess, tempfile
@@ -115,8 +116,8 @@ def line_group(ax,tags,x):
     ax.set_xticks(x)
     ax.set_ylim(bottom=0)
     ax.yaxis.set_major_locator(MaxNLocator(5))
-# Experiments 1 to 4 use the registered Lean data, not the old Exact panels.
-for script in ('plot_load.py', 'plot_deadline.py', 'plot_scenes.py', 'plot_joint.py'):
+# Experiments 1 to 5 use the registered Lean data, not the old Exact panels.
+for script in ('plot_load.py', 'plot_deadline.py', 'plot_scenes.py', 'plot_joint.py', 'plot_temperature.py'):
     cmd = [sys.executable, str(Path(__file__).with_name(script)),
            '--repo', str(args.repo), '--out', str(args.out)]
     if args.data and (args.data / 'manifest.json').is_file():
@@ -244,7 +245,7 @@ ax=axs[1];tags=["PLLI","heavy_8","four_mix_8"];vals=[float(C9[C9.tag==t].saving_
 bars=ax.bar(range(3),vals,width=.55,color=["#7597AD","#7A9D72","#B67B54"],edgecolor="#404040",linewidth=.6,hatch=["//","..","\\\\"])
 ax.bar_label(bars,fmt="%.3f",padding=3,fontsize=9);ax.set_ylim(0,6.25);ax.set_xticks(range(3),["两场景\n轻载","八场景\n重载","八场景\n交替"]);axstyle(ax,ylabel="第二阶段节能率（%）");sub(ax,"(b) 频率与时序优化")
 fig.subplots_adjust(left=.12,right=.985,bottom=.22,top=.88,wspace=.42);save(fig,"ch03_exp_mechanisms")
-# 6: all 15 scene-count cases. Five panels with a single shared legend.
+# Archived scale figure (superseded by the ambient temperature comparison). Five panels with a single shared legend.
 fig,axs=plt.subplots(3,2,figsize=(6.25,4.80),sharex=True,sharey=True)
 for ax,p,cap in zip(axs.flat,["alternate","hot","heavy","ratio","four_mix"],["(a) 交替负载（空闲入口）","(b) 交替负载（历史入口）","(c) 持续高负载","(d) 两类任务比例变化","(e) 四类任务比例变化"]):
     line_group(ax,[f"{p}_{n}" for n in [3,4,8]],[3,4,8]);sub(ax,cap);axstyle(ax,xlabel="场景数量");ax.tick_params(labelbottom=True,labelleft=True);ax.set_ylim(0,800)
@@ -255,7 +256,7 @@ handles=[Line2D([0],[0],color=colors[i],marker=marks[i],linestyle=styles[i],labe
 axs.flat[-1].legend(handles=handles,loc="center",frameon=True,edgecolor="#666666",ncol=1,handlelength=3.1,labelspacing=.65)
 fig.subplots_adjust(top=.95,bottom=.09,left=.105,right=.985,wspace=.40,hspace=.78)
 save(fig,"ch03_exp_scale")
-# 7: count summary is deliberately kept in a table; runtime includes all three cold repeats.
+# Archived runtime figure (superseded by the temperature correction comparison).
 fig,ax=plt.subplots(figsize=(6.25,2.65))
 tags=["PLLI","heavy_8","four_mix_8"];x=np.arange(3)
 mid=cold.loc[tags,"median_s"].to_numpy();lo=cold.loc[tags,"min_s"].to_numpy();hi=cold.loc[tags,"max_s"].to_numpy()

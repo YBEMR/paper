@@ -2,8 +2,8 @@
 """Rebuild chapter 3 figures from the frozen MixedPrefix records; does not run a scheduler.
 From repository root: python thesis/assets/ch03/plot_experiments.py
 Optionally provide --data DIR with the explicitly listed archived inputs (see DATA).
-For Fig. 3-11 include manifest.json, tables/paired.csv and tables/five_way.csv
-in DIR or keep these inputs in the repository as documented by plot_load.py.
+For Figs. 3-11 and 3-12 include manifest.json, tables/paired.csv and tables/five_way.csv
+in DIR or keep these inputs in the repository as documented by plot_load.py and plot_deadline.py.
 """
 import sys
 import argparse, gzip, hashlib, io, json, os, runpy, subprocess, tempfile
@@ -114,21 +114,14 @@ def line_group(ax,tags,x):
     ax.set_xticks(x)
     ax.set_ylim(bottom=0)
     ax.yaxis.set_major_locator(MaxNLocator(5))
-# 1: Lean. This separate entry point also works without the legacy Exact archives.
-cmd = [sys.executable, str(Path(__file__).with_name('plot_load.py')),
-       '--repo', str(args.repo), '--out', str(args.out)]
-if args.data and (args.data / 'manifest.json').is_file():
-    cmd.extend(['--data', str(args.data)])
-subprocess.run(cmd, check=True)
+# Experiments 1 and 2 use the registered Lean data, not the old Exact panels.
+for script in ('plot_load.py', 'plot_deadline.py'):
+    cmd = [sys.executable, str(Path(__file__).with_name(script)),
+           '--repo', str(args.repo), '--out', str(args.out)]
+    if args.data and (args.data / 'manifest.json').is_file():
+        cmd.extend(['--data', str(args.data)])
+    subprocess.run(cmd, check=True)
 
-# 2: three matched deadline scans, same method order. Missing points left blank.
-fig=plt.figure(figsize=(6.25,3.95));gs=fig.add_gridspec(2,2)
-ax1=fig.add_subplot(gs[0,0]);ax2=fig.add_subplot(gs[0,1],sharey=ax1);ax3=fig.add_subplot(gs[1,:])
-for ax,p,ds,cap in [(ax1,"D1_",[25,30,35,40],"(a) 两类任务流 I"),(ax2,"D2_",[25,30,35,40],"(b) 两类任务流 II"),(ax3,"same_flow_",[19,20,21,22,23,24],"(c) 四类任务流")]:
-    line_group(ax,[p+str(x) for x in ds],ds);sub(ax,cap);axstyle(ax,xlabel="相对截止时间（ms）")
-ax1.set_ylim(0,205);ax2.set_ylabel("");ax3.set_ylim(0,105)
-legends(fig,loc=(.5,.995));fig.subplots_adjust(top=.865,bottom=.14,left=.115,right=.985,wspace=.27,hspace=.69)
-save(fig,"ch03_exp_deadline")
 # 3: environment temperature controlled experiment and thermal-limit experiment.
 fig,axs=plt.subplots(1,2,figsize=(6.25,2.6))
 ax=axs[0]

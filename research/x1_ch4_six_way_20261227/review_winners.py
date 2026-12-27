@@ -28,12 +28,16 @@ def audit(t,d):
         assert upper<=80 and max(err)<1e-6,(a,t,err)
         out.append(dict(arm=a,error_J=err[0],error_peak=err[1],error_upper=err[2],upper=upper))
     return out
+def one(pair):
+    return audit(*pair)
 if __name__=='__main__':
     sums={a:dict(arm=a,count=0,error_J=0,error_peak=0,error_upper=0,upper=0)for a in batch.arms}
-    for i,(t,d)in enumerate(batch.readall()):
-        for r in audit(t,d):
-            z=sums[r['arm']];z['count']+=1
-            for k in ('error_J','error_peak','error_upper','upper'):z[k]=max(z[k],float(r[k]))
-        if i%100==99:print('checked',i+1,flush=True)
+    import multiprocessing as mp
+    with mp.get_context('fork').Pool(int(os.environ.get('REVIEW_CPUS',1))) as pool:
+        for i,rows in enumerate(pool.imap(one,batch.readall(),chunksize=4)):
+            for r in rows:
+                z=sums[r['arm']];z['count']+=1
+                for k in ('error_J','error_peak','error_upper','upper'):z[k]=max(z[k],float(r[k]))
+            if i%100==99:print('checked',i+1,flush=True)
     batch.write('verification',list(sums.values()))
     print('PASS',sum(r['count']for r in sums.values()),'winners')

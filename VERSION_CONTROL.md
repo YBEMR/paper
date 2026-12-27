@@ -1,6 +1,6 @@
 # 版本回溯说明
 
-第三章当前正式算法和不可变运行入口以根目录 [FORMAL_ALGORITHMS.md](FORMAL_ALGORITHMS.md) 与 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json) 为准；历史报告保留，正式实验须按登记核查实际来源和入口，不要求将大型实验分支合入 main。 当前第三章为 2026-12-17 Exact（登记 ID `MixedPrefixExact`）；12 月 8 日冻结版、Core 研究版和第四章既有对照保留其历史身份。
+第三章当前正式算法和固定运行入口以根目录 [FORMAL_ALGORITHMS.md](FORMAL_ALGORITHMS.md) 与 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json) 为准。2026-12-27 选定 MixedPrefix 的 Lean 实现（登记 ID `MixedPrefixLean`，固定提交 `5834d548f6ab77ade305da44067fe69b0403908a`）。正式实验须按登记核查实际来源和入口，不要求将大型实验分支合入 main。12 月 17 日 Exact、12 月 8 日冻结版、Core 研究版和第四章既有对照保留其历史身份。
 
 2026-10-07建立当前项目的首次基线。远程仓库：<https://github.com/YBEMR/paper>。
 

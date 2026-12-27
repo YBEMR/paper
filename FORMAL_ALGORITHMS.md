@@ -1,26 +1,63 @@
 # 正式算法登记
 
-第三章登记更新于 2026-12-21。**当前论文第三章采用 2026-12-17 的 MixedPrefix 精简版 Exact**，机器可读标识为 `MixedPrefixExact`；以本登记为唯一现行版本入口。12 月 8 日冻结版不再是第三章的默认版本。第四章登记及既有对照不变。机器可读登记见 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json)。
+更新于 2026-12-27。第三章正式算法为 **MixedPrefix**，实现版本 **Lean**，登记 ID 为 `MixedPrefixLean`。见[机器可读登记](FORMAL_ALGORITHMS.json)及 [D286 选择记录](RESEARCH_BRIEF.md)。第四章正式算法和历史对照保持原登记。
 
-## 第三章正式算法（当前论文）
+**当前写作进度**　用户已选定 Lean。本次登记时 [main 上的论文](thesis/README.md)仍描述 Exact，待按[第 3.4 节修改清单](research/formal_algorithm_registry/lean_section_34.md)另行修改。算法名称沿用 MixedPrefix，Lean 只用于标识实现和匹配实验数据。旧档案中“待选版”等文字记录当时状态。
 
-- 固定算法提交：`918a0f0c99a3547c71da99d31889cee1aacfe87c`（[精简研究归档](https://github.com/YBEMR/paper/tree/918a0f0c99a3547c71da99d31889cee1aacfe87c/research/x1_ch3_simplified_candidate_20261217)）。Exact 是实验配置名，不表示全局最优求解器；论文算法名称仍为 MixedPrefix。
-- 采用统一配额区间与一次枚举、等价交织、加和评分、查表提名及精简动态规划。保留五档负载上限、每频率组合最多三个局部配置、至多 384 次候选时序检查、至多 20 个初始方案及 4 个调频映射。600 秒为搜索控制上限，并非完整进程耗时保证。
-- [现行独立求解入口 standalone.py](https://github.com/YBEMR/paper/blob/918a0f0c99a3547c71da99d31889cee1aacfe87c/research/x1_ch3_simplified_candidate_20261217/localstudy/src/standalone.py) 按工况标签运行。它**不是**旧版 `final_algorithm/algorithm.py` 的 `solve(case)` / `records(cases)` 接口；不传入旧版 `--map-rule` 参数。上游 Core 依赖固定于 `1e9231485906af8860b72158d0994e4cb42b14a8`，由 `pilot/prepare.py` 按清单导出并校验。该上游版本本身不是现行 Exact 求解入口。
-- [原始实验报告与复现说明](https://github.com/YBEMR/paper/tree/918a0f0c99a3547c71da99d31889cee1aacfe87c/research/x1_ch3_simplified_candidate_20261217/localstudy)；[Exact 补测及正文数据](https://github.com/YBEMR/paper/tree/4fec731fb28861ee8b3d5000379eb3046159be40/research/x1_ch3_exact_supplement_20261217)，固定补测提交为 `4fec731fb28861ee8b3d5000379eb3046159be40`。正文 127 条记录对应 115 组不同输入（121 条可行记录）；36 条补充记录单列，另有九次冷启动计时。参见 [正文工况表](https://github.com/YBEMR/paper/blob/4fec731fb28861ee8b3d5000379eb3046159be40/research/x1_ch3_exact_supplement_20261217/exact_add/tables/paper127.csv) 和 [冷启动明细](https://github.com/YBEMR/paper/blob/4fec731fb28861ee8b3d5000379eb3046159be40/research/x1_ch3_exact_supplement_20261217/exact_add/tables/cold9.csv)。旧 Core 或 12 月 8 日结果不得冒充 Exact。历史归档中的“暂未替换正式入口”等文字描述当时状态，不是当前指向。
-- 正文以 [main 分支论文工程](thesis/README.md) 为准，不以研究目录中的早期改写稿替代；本次登记对应已恢复的 74 页写作基线（`32d5f185a02daafc115757e9ff2c3b4f2c2dc94a`），不改变其正文或公式。
+## 第三章正式算法
 
-### 版本核对
+固定[算法与实验提交](https://github.com/YBEMR/paper/commit/5834d548f6ab77ade305da44067fe69b0403908a)为 `5834d548f6ab77ade305da44067fe69b0403908a`。在 D285 的[第二批定义](research/x1_ch3_exact_plus_slim_20261226/follow.py)中选 `Lean`。其[固定配置](research/x1_ch3_exact_plus_slim_20261226/follow.json)为 `["Quota","R","First",4,"Init",true,false]`，字段依次为菜单、局部评分、初解选择、映射数、调频代价、映射多样性和独立选择。仅切换最后一个字段无法完整构造独立对照，须使用该批已登记的对照配置。
 
-保存当前登记的工作区与 Exact 运行工作区应分开。后者检出上述固定算法提交。按[复现说明](https://github.com/YBEMR/paper/blob/918a0f0c99a3547c71da99d31889cee1aacfe87c/research/x1_ch3_simplified_candidate_20261217/localstudy/复现说明.md)在副本中准备上游依赖及 Python 环境，然后从登记工作区执行：
+| 环节 | 生效规则 |
+|---|---|
+| 场景内构造 | 每个频率组合在模板时长 1 s 的负载限制内，各取参考增量能耗最低和最大设备负载最小的配额，合并重复。每个配额考察四种相位组合。按局部参考系统能耗保留至多 3 个不同序列。整个场景无常规配置时才用最高频双设备可用时刻补充，至多保留两个状态并重检局部时序。 |
+| 跨场景搜索 | 累加局部参考系统能耗，逐层优先保留不同映射。层宽和最终组合检查上限各 384。每种映射只收首个通过完整时序检验的初解，至多 4 种。 |
+| 调频与择优 | 固定设备映射和设备内顺序，按整个任务流的入口温度估计代价，先 GPU 后 NPU。初解超温仍可调频。前后方案均做连续电热检验，最多 8 份不同方案，取合规方案中整机总能耗最低者。搜索控制上限为 600 s。 |
+
+**实现定位**　[第二批入口](research/x1_ch3_exact_plus_slim_20261226/next_worker.py)注入 `follow` 后执行 [worker.py](research/x1_ch3_exact_plus_slim_20261226/worker.py)，按实际配置调用 [variants.py](research/x1_ch3_exact_plus_slim_20261226/variants.py) 的 `enable`、`Select.map_candidates` 和 `retime`。这是多配置批处理入口，`Lean` 是记录中的 `arm`，没有单独的 `--arm Lean` 求解开关。单独调用原 `standalone.py` 得到 Exact。第一批 `worker.py`、仅在调频后验收的 `Bare` 以及只保留两条映射的 `Lean2` 均不得替代该入口和配置。
+
+底层依赖保留原版本。Exact 的枚举内核仍按五档暂存，Lean 合并后只使用模板上限下的两个极值。Exact 的 128 个候选、20 个初解和查表提名规则在 Lean 中不生效。继承的 `G-table` 字段及 `identity.json` 只反映底层接口，不能单独证明执行了 Lean。
+
+### 版本核对与归档复核
+
+使用独立工作区。以下命令在持有当前登记的仓库根目录执行。取两个尚未使用的路径，准备提交及依赖。
 
 ```bash
-python research/formal_algorithm_registry/check_ch3.py --checkout <Exact运行工作区>
+export LEAN_ROOT="$PWD/../paper-lean-5834d54"
+export EXACT_ROOT="$PWD/../paper-exact-918a0f0"
+git worktree add --detach "$LEAN_ROOT" 5834d548f6ab77ade305da44067fe69b0403908a
+git worktree add --detach "$EXACT_ROOT" 918a0f0c99a3547c71da99d31889cee1aacfe87c
+python "$EXACT_ROOT/research/x1_ch3_simplified_candidate_20261217/pilot/prepare.py" "$EXACT_ROOT"
+python research/formal_algorithm_registry/check_ch3.py --checkout "$LEAN_ROOT" --exact-checkout "$EXACT_ROOT" --arm Lean
 ```
 
-检查脚本默认选择 Exact，核对工作区 HEAD、登记 Git blob、工作区文件内容、已准备的上游依赖 SHA-256 和主要配置。只有明确标注为历史复现或历史对照时才能指定旧算法。静态核对通过不代表运行身份或实验结果已独立认证；实际调用、输入、预算、证据等仍须另行核对，缺失或不一致时停止。本次登记不新增实验调用授权。
+准备脚本从 Core 提交 `1e9231485906af8860b72158d0994e4cb42b14a8` 导出依赖。默认静态检查核对 Lean 工作区的源文件、输入与配置清单，另核对 Exact 的 26 个文件和已准备的 34 个 Core 依赖。`--exact-checkout` 也可由环境变量 `EXACT_ROOT` 提供。静态检查不执行求解。实际运行前后仍需核对入口、输入、预算、调用记录和电热验收。
+
+复核原始归档时，按[复现说明](research/x1_ch3_exact_plus_slim_20261226/METHOD.md)配置 Python 3.12、`X1_LIBS` 及相关环境。切换到固定的 `$LEAN_ROOT/research/x1_ch3_exact_plus_slim_20261226/` 运行 `REG_ROOT="$LEAN_ROOT" bash verify.sh`。该脚本要求归档时的 Exact 身份回执，必须使用当时的登记与检查脚本。先完成上面的现行 Lean 检查，再复核原档。不要用当前登记覆盖冻结目录，也不要为核对版本启动整批求解。
+
+### 第三章实验引用
+
+[五组输入清单](research/x1_ch3_exact_five_20261226/manifest.json)中使用 `layout` 和 `thermal` 对应的输入，去重后 1,850 条。另抽复查工况不并入文献比较。文献对照为 Zhou、Li、CAuWS、Yao-GE 的 X1 适配实现。
+
+| 用途 | 数据与取数范围 |
+|---|---|
+| 前三组 | [五方表](research/x1_ch3_exact_plus_slim_20261226/tables/five_way.csv)筛选 `version=Lean`，保留五个 `arm`。分组用 `rate`、`deadline`、`scenes`。主表用 `panel=main`，本文解出 1,321/1,400，五方共同成功 1,107 条。 |
+| 第四组 | [联合调度表](research/x1_ch3_exact_plus_slim_20261226/tables/joint.csv)用 `Lean` 对 `I_Lean`，复用第三组输入，成功数为 350 与 201。 |
+| 第五组 | [温度修正表](research/x1_ch3_exact_plus_slim_20261226/tables/heat.csv)用 `Lean` 对 `R_Lean`，成功数为 493 与 492。五方表用 `panel=thermal`。40 ℃ 无五方共同解，五方能耗留空。 |
+| 五组去重汇总 | 五方表用 `panel=unique1850`，本文解出 1,687/1,850，五方共同成功 1,262 条。 |
+| 核验与绘图 | [第二批调用](research/x1_ch3_exact_plus_slim_20261226/tables/calls2.csv.xz)按 `arm` 和 `tag` 核对。用[主实验逐条表](research/x1_ch3_exact_plus_slim_20261226/tables/paired.csv)及[温度逐条表](research/x1_ch3_exact_plus_slim_20261226/tables/temperature_paired.csv)重算各档五方交集。选版表和旧图沿用多版本交集，不能直接移植到论文。 |
+
+求解率与 CPU 时间包括失败调用。能耗按相同输入上的共同成功集统计。两两配对节能率与五方交集分别注明分母。详见[实验口径](research/x1_ch3_exact_plus_slim_20261226/METHOD.md)和[校验清单](research/x1_ch3_exact_plus_slim_20261226/SHA256SUMS)。
 
 ## 第三章历史版本
+
+### 2026-12-17 精简版 Exact
+
+`MixedPrefixExact` 于 2026-12-27 由 `MixedPrefixLean` 替代。保留[原登记](https://github.com/YBEMR/paper/blob/5834d548f6ab77ade305da44067fe69b0403908a/FORMAL_ALGORITHMS.md)、[原实现](https://github.com/YBEMR/paper/tree/918a0f0c99a3547c71da99d31889cee1aacfe87c/research/x1_ch3_simplified_candidate_20261217/localstudy)和[旧正文补测](https://github.com/YBEMR/paper/tree/4fec731fb28861ee8b3d5000379eb3046159be40/research/x1_ch3_exact_supplement_20261217)。作为历史版本单独检查时，使用已准备好的 Exact 工作区。
+
+```bash
+python research/formal_algorithm_registry/check_ch3.py --checkout "$EXACT_ROOT" --algorithm MixedPrefixExact --arm Exact
+```
 
 ### 2026-12-08 冻结版（仅历史复现或明确对照）
 

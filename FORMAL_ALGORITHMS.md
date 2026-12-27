@@ -2,7 +2,7 @@
 
 更新于 2026-12-27。第三章正式算法为 **MixedPrefix**，实现版本 **Lean**，登记 ID 为 `MixedPrefixLean`。见[机器可读登记](FORMAL_ALGORITHMS.json)及 [D286 选择记录](RESEARCH_BRIEF.md)。第四章正式算法和历史对照保持原登记。
 
-**当前写作进度**　用户已选定 Lean。本次登记时 [main 上的论文](thesis/README.md)仍描述 Exact，待按[第 3.4 节修改清单](research/formal_algorithm_registry/lean_section_34.md)另行修改。算法名称沿用 MixedPrefix，Lean 只用于标识实现和匹配实验数据。旧档案中“待选版”等文字记录当时状态。
+**当前写作进度**　[第三章算法](thesis/chapters/03-mixedprefix.tex)、[五组仿真实验及本章小结](thesis/chapters/03-06-experiments.tex)已按 Lean 更新。论文沿用 MixedPrefix 名称，Lean 仅用于标识实现和匹配实验数据。[第 3.4 节修改清单](research/formal_algorithm_registry/lean_section_34.md)保留为改稿记录。旧档案中“待选版”等文字记录当时状态。
 
 ## 第三章正式算法
 

@@ -5,20 +5,25 @@ on:
 permissions:
   contents: read
 jobs:
-  preflight:
+  test:
     if: github.repository == 'YBEMR/paper'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Check environment and source availability
+      - name: Verify registered code and test both paths
         run: |
           set -eu
-          python3 --version
-          lscpu
           git init -q bench
-          cd bench
-          git remote add origin https://github.com/YBEMR/paper.git
-          git fetch -q --depth=1 --filter=blob:none origin "$GITHUB_SHA"
-          git sparse-checkout set --no-cone '/research/x1_ch4_six_way_20261227/'
-          git checkout -q --detach FETCH_HEAD
-          python3 -m compileall -q research/x1_ch4_six_way_20261227
+          git -C bench config core.autocrlf false
+          git -C bench remote add origin https://github.com/YBEMR/paper.git
+          git -C bench fetch -q --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+          git -C bench sparse-checkout set --no-cone '/FORMAL_ALGORITHMS.json' '/research/formal_algorithm_registry/check_ch3.py' '/research/x1_ch4_six_way_20261227/' '/research/x1_ch4_lean_holdout_20261227/manifest.json' '/research/x1_ch4_lean_holdout_20261227/tables/paired.csv' '/research/x1_ch4_lean_holdout_20261227/runner.py' '/research/x1_ch4_lean_holdout_20261227/reduced.py'
+          git -C bench checkout -q --detach FETCH_HEAD
+          source bench/research/x1_ch4_six_way_20261227/prepare.sh
+          cd "$BENCH"
+          python -c 'import records;import json; (records.work/"cores.json").write_text(json.dumps({t:0 for t in records.tags}))'
+          python -I -S -B ours.py 2 0 1 0 1
+          python -I -S -B ours.py 4 0 1 0 1
+          sed 's/^for t in tags:$/for t in tags[:1]:/' literature.py > smoke.py
+          python -I -S -B smoke.py 2 0
+          python -I -S -B smoke.py 4 0

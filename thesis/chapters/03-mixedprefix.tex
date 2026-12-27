@@ -408,50 +408,11 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
   \label{fig:mp-overall-framework}
 \end{figure}
 
-第一阶段利用统一频率和分类配额构造各场景的局部调度配置，逐层筛选其组合，并对完整组合构造执行时序及进行电热评价。
+第一阶段利用统一频率和分类配额构造各场景的局部调度配置，并根据局部配置的参考系统能耗逐层筛选其组合。考虑到场景间的资源占用相互影响，本文对筛选所得的完整组合构造整个任务流的执行时序，从中选取满足时序约束且设备映射不同的初始调度方案。
 
-第二阶段固定设备映射和设备内执行顺序，利用动态规划进一步优化各请求的频率与执行时刻。两个阶段的方案均经完整电热评价，最终选取系统总能耗最低的可行方案。总体求解流程如算法\ref{alg:mp-overall}所示。
+第二阶段固定各请求的执行设备及设备内执行顺序，解除场景内统一频率的限制。考虑到温度对设备功耗的影响，本文根据加速器的初始温度估算不同运行频率下的设备能耗，利用动态规划依次优化两个加速器上各请求的运行频率与执行时刻。
 
-\begin{algorithm}[H]
-  \caption{热感知多场景联合调度算法 MixedPrefix}
-  \label{alg:mp-overall}
-  \centering\wuhao
-  \begin{minipage}{.97\linewidth}
-    \setlength{\baselineskip}{13.8pt}
-    \renewcommand{\algorithmicrequire}{\textbf{输入：}}
-    \renewcommand{\algorithmicensure}{\textbf{输出：}}
-    \algrenewcommand\alglinenumber[1]{\normalfont #1}
-    \begin{algorithmic}[1]
-    \Require 多场景任务流、平台参数、初始运行状态、温限 $T_{\max}$、搜索控制参数
-    \Ensure 节能调度方案 $\boldsymbol x^{\mathrm{out}}$ 或求解状态
-    \State \algorithmicif\ 入口热历史无效 \algorithmicthen\ \Return 相应输入状态
-    \State \algorithmicif\ $K=2$ 且有容量不足证据 \algorithmicthen\ \Return 已证不可行
-    \For{$s=1,\ldots,S$}
-      \State $\mathcal M_s\gets$ 局部配置构造（算法\ref{alg:mp-local}）
-    \EndFor
-    \State $(\mathcal X_{\mathrm{init}},\mathcal X_{\mathrm{safe}},\text{评价结果})\gets$ 多场景联合搜索（算法\ref{alg:mp-search}）
-    \If{$\mathcal X_{\mathrm{safe}}\ne\varnothing$}
-      \State $\mathcal L_{\mathrm{opt}}\gets$ 按式\eqref{eq:mp-mapping-optimization-priority}查表评分，按升序取至多 $N_{\mathrm{opt}}$ 种映射的首项
-    \Else
-      \State 从已评价的时序可行方案中，按（采样峰温，系统总能耗）升序排列
-      \State $\mathcal L_{\mathrm{opt}}\gets$ 排序后至多 $N_{\mathrm{opt}}$ 种不同映射的首项
-    \EndIf
-    \For{$\boldsymbol x\in\mathcal L_{\mathrm{opt}}$}
-      \State \algorithmicif\ 搜索时间或不同方案的完整电热评价次数达上限 \algorithmicthen\ \textbf{break}
-      \State 固定设备映射、设备内顺序及初始方案温度轨迹
-      \State $\boldsymbol x'\gets$ GPU 优化 $(\boldsymbol x)$（算法\ref{alg:mp-single-dp}）
-      \State $\boldsymbol x'\gets$ NPU 优化 $(\boldsymbol x')$（算法\ref{alg:mp-single-dp}）
-      \State 电热评价 $(\boldsymbol x')$（算法\ref{alg:mp-evaluate}）
-      \State \algorithmicif\ $\boldsymbol x'$ 通过时序与温度检验 \algorithmicthen\ $\mathcal X_{\mathrm{safe}}\gets\mathcal X_{\mathrm{safe}}\cup\{\boldsymbol x'\}$
-    \EndFor
-    \If{$\mathcal X_{\mathrm{safe}}\ne\varnothing$}
-      \State $\boldsymbol x^{\mathrm{out}}\gets\arg\min_{\boldsymbol x\in\mathcal X_{\mathrm{safe}}}E_{\mathrm{sys}}(\boldsymbol x)$（式\eqref{eq:mp-best-certified-solution}）；\Return $\boldsymbol x^{\mathrm{out}}$
-    \EndIf
-    \State \algorithmicif\ 必须分配至同一加速器的请求造成区间超载 \algorithmicthen\ \Return 已证不可行
-    \State \Return 给定预算内未找到可行方案
-    \end{algorithmic}
-  \end{minipage}
-\end{algorithm}
+由于运行频率与执行时刻的调整会改变系统的功耗及温度轨迹，初始调度方案即使未满足温度约束，经第二阶段优化后仍可能获得可行方案。因此，本文分别对两个阶段所得的调度方案进行完整电热评价，并从满足时序和连续温度约束的方案中选取系统总能耗最低者。
 
 \FloatBarrier
 \subsection{基于分类配额的局部调度配置构造}

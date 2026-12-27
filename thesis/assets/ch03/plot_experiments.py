@@ -2,7 +2,10 @@
 """Rebuild chapter 3 figures from the frozen MixedPrefix records; does not run a scheduler.
 From repository root: python thesis/assets/ch03/plot_experiments.py
 Optionally provide --data DIR with the explicitly listed archived inputs (see DATA).
+For Fig. 3-11 include manifest.json, tables/paired.csv and tables/five_way.csv
+in DIR or keep these inputs in the repository as documented by plot_load.py.
 """
+import sys
 import argparse, gzip, hashlib, io, json, os, runpy, subprocess, tempfile
 from pathlib import Path
 from functools import lru_cache
@@ -111,22 +114,13 @@ def line_group(ax,tags,x):
     ax.set_xticks(x)
     ax.set_ylim(bottom=0)
     ax.yaxis.set_major_locator(MaxNLocator(5))
-# 1: entire 18-case primary load grid (missing are explicitly marked).
-fig,axes=plt.subplots(2,1,figsize=(6.25,4.45),sharex=True,sharey=True)
-x=np.arange(9); w=.158
-for ax,z,cap in zip(axes,"IW",["(a) 空闲热平衡初始状态","(b) 历史负载初始状态"]):
-    tags=[f"P{i}{j}{z}" for i in "LMH" for j in "LMH"]
-    for i,col in enumerate(cols):
-        y=E.loc[tags,col].to_numpy(float); pos=x+(i-2)*w;valid=np.isfinite(y)
-        ax.bar(pos[valid],y[valid],w*.94,color=colors[i],alpha=.83,edgecolor="#303030",linewidth=.45,hatch=hatches[i],zorder=3)
-        ax.scatter(pos[~valid],np.full((~valid).sum(),3.5),marker="x",s=14,color=colors[i],linewidths=.85,zorder=4)
-    sub(ax,cap);axstyle(ax);ax.set_ylim(0,235);ax.set_xticks(x,["低-低","低-中","低-高","中-低","中-中","中-高","高-低","高-中","高-高"]);ax.tick_params(labelbottom=True)
-    ax.grid(axis="y",linestyle=":",linewidth=.45,color="#CFCFCF")
-axes[-1].set_xlabel("前后场景负载组合")
-bar_handles=[Patch(facecolor=colors[i],edgecolor="#303030",linewidth=.5,alpha=.83,hatch=hatches[i],label=names[i]) for i in range(5)]
-legends(fig,bar_handles,loc=(.5,.995))
-fig.subplots_adjust(top=.875,bottom=.125,left=.105,right=.99,hspace=.40)
-save(fig,"ch03_exp_load")
+# 1: Lean. This separate entry point also works without the legacy Exact archives.
+cmd = [sys.executable, str(Path(__file__).with_name('plot_load.py')),
+       '--repo', str(args.repo), '--out', str(args.out)]
+if args.data and (args.data / 'manifest.json').is_file():
+    cmd.extend(['--data', str(args.data)])
+subprocess.run(cmd, check=True)
+
 # 2: three matched deadline scans, same method order. Missing points left blank.
 fig=plt.figure(figsize=(6.25,3.95));gs=fig.add_gridspec(2,2)
 ax1=fig.add_subplot(gs[0,0]);ax2=fig.add_subplot(gs[0,1],sharey=ax1);ax3=fig.add_subplot(gs[1,:])

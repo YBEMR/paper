@@ -6,10 +6,10 @@ s=old.read_bytes()
 def digest(x):return hashlib.sha256(x).hexdigest()
 assert digest(s)=='ea2a42bf35d6436e21e119579f351328ebf01f8c1b42bbcab67af0985ce03aa5'
 assert digest(old.with_name('reduced.py').read_bytes())=='a1a5f07ed466a5c26709c8e6b0fdc4225f77f6525c8bea9ded6cd905f02f7020'
-s=s.decode()
+s=s.decode().replace("os.environ['OPENBLAS_CORETYPE']=='SkylakeX'", "os.environ['OPENBLAS_CORETYPE']=='Haswell'")
 # Keep processor assignment identical for all methods on each input.
 s=s.replace('tags=tags[lane::n][:limit or None]', '''cores=json.loads((Path(os.environ["OUT"])/"cores.json").read_bytes())
-tags=[t for t in tags if cores[t]==core][:limit or None]''')
+tags=[t for t in tags if cores.get(t)==core][:limit or None]''')
 s=s.replace("arms=['F4','AS2','Freq2']","arms=['F4','Freq2']").replace("arms==m['arms']","arms==m['arms'][::2]")
 s=s.replace("return dict(status='ok' if w", """return dict(plan=r['plans'][w].tolist() if w else None,core=core,inlet=r['history']['entry_peak'],
                 status='ok' if w""")

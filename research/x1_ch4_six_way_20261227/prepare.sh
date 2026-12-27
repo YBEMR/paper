@@ -3,10 +3,10 @@
 set -euo pipefail
 export LEAN_ROOT="$PWD/lean" EXACT_ROOT="$PWD/exact" OUT="$PWD/work" X1_LIBS="$PWD/libs"
 export HOLD="$PWD/bench/research/x1_ch4_lean_holdout_20261227" BENCH="$PWD/bench/research/x1_ch4_six_way_20261227"
-export OPENBLAS_CORETYPE=SkylakeX
+export OPENBLAS_CORETYPE=Haswell
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1 BLIS_NUM_THREADS=1
 lscpu | grep -E 'Model name|^CPU\(s\)'
-grep -q -w avx512f /proc/cpuinfo || { echo "SkylakeX kernels require AVX-512"; exit 1; }
+grep -q -w avx2 /proc/cpuinfo || { echo "Haswell kernels require AVX2"; exit 1; }
 python - <<'PY'
 import json
 r=json.load(open('bench/FORMAL_ALGORITHMS.json'))['chapter3']

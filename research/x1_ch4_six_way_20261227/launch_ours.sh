@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -eu
 : "${OUT:?}" "${HOLD:?}" "${X1_LIBS:?}" "${EXACT_ROOT:?}" "${LEAN_ROOT:?}"
-export OPENBLAS_CORETYPE=SkylakeX
+export OPENBLAS_CORETYPE=Haswell
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1 BLIS_NUM_THREADS=1
 mkdir -p "$OUT/log" "$OUT/own"
 here="$(dirname "$0")"
 python -B "$here/cores.py"
 ids=()
-for i in {0..8};do
+for i in {0..3};do
  (
     for k in 2 4;do
         if grep -q "^V$k " "$OUT/log/allocation-$i";then

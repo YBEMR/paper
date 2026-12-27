@@ -18,7 +18,7 @@ assert len(cases)==1850
 for line in (L/'adapters.sha256').read_text().splitlines():
     h,p=line.split()
     assert hashlib.sha256((S/p).read_bytes()).hexdigest()==h
-assert os.environ['OPENBLAS_CORETYPE']=='SkylakeX'
+assert os.environ['OPENBLAS_CORETYPE']=='Haswell'
 sys.path[:0]=[str(Y),str(L),os.environ['X1_LIBS']]
 # Redirect the historic catalogue and work area, retaining all measured solver functions.
 v=types.ModuleType('inputs')
@@ -69,7 +69,9 @@ arms=['Zhou','Li','CAuWS','GE']
 def rank(t):return hashlib.sha256(('holdout-six/'+t).encode()).hexdigest()
 tags=sorted((t for t,c in cases.items()if len(c['counts'][0])==k),key=rank)
 print('ready',k,core,flush=True)
-for t in tags:
+parts=int(os.environ.get('PARTS',1));part=int(os.environ.get('PART',0))
+assert 0<=part<parts
+for t in tags[part::parts]:
     if all(target(a,t).exists()for a in arms):continue
     with (W/'lock'/t).open('a+')as f:
         try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)

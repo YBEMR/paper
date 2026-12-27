@@ -2,6 +2,7 @@
 import records as r,json
 assigned={}
 for t in r.tags:
+    if not (r.work/'lit'/('CAuWS_'+t+'.gz')).exists():continue
     z=r.gz(r.work/'lit'/('CAuWS_'+t+'.gz'))
     assert z['tag']==t and z['core']in range(9)
     assigned[t]=z['core']

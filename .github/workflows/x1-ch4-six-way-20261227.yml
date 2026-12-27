@@ -5,12 +5,19 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  solve:
     if: github.repository == 'YBEMR/paper'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0,1,2,3,4,5,6,7,8,9,10,11]
+    env:
+      PART: ${{ matrix.part }}
+      PARTS: 12
     steps:
-      - name: Verify registered code and test both paths
+      - name: Verify sources and run the four comparators
         run: |
           set -eu
           git init -q bench
@@ -20,10 +27,27 @@ jobs:
           git -C bench sparse-checkout set --no-cone '/FORMAL_ALGORITHMS.json' '/research/formal_algorithm_registry/check_ch3.py' '/research/x1_ch4_six_way_20261227/' '/research/x1_ch4_lean_holdout_20261227/manifest.json' '/research/x1_ch4_lean_holdout_20261227/tables/paired.csv' '/research/x1_ch4_lean_holdout_20261227/runner.py' '/research/x1_ch4_lean_holdout_20261227/reduced.py'
           git -C bench checkout -q --detach FETCH_HEAD
           source bench/research/x1_ch4_six_way_20261227/prepare.sh
-          cd "$BENCH"
-          python -c 'import records;import json; (records.work/"cores.json").write_text(json.dumps({t:0 for t in records.tags}))'
-          python -I -S -B ours.py 2 0 1 0 1
-          python -I -S -B ours.py 4 0 1 0 1
-          sed 's/^for t in tags\[part::parts\]:$/for t in tags[:1]:/' literature.py > smoke.py
-          python -I -S -B smoke.py 2 0
-          python -I -S -B smoke.py 4 0
+          bash "$BENCH/launch_lit.sh" || { tail -n 25 "$OUT"/log/lit-*; exit 1; }
+          tail -n 3 "$OUT"/log/lit-*
+      - name: Reuse the assignment for MixedPrefix and Freq2
+        run: |
+          set -euo pipefail
+          export LEAN_ROOT="$PWD/lean" EXACT_ROOT="$PWD/exact" OUT="$PWD/work" X1_LIBS="$PWD/libs"
+          export HOLD="$PWD/bench/research/x1_ch4_lean_holdout_20261227" BENCH="$PWD/bench/research/x1_ch4_six_way_20261227"
+          export OPENBLAS_CORETYPE=Haswell
+          export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1 BLIS_NUM_THREADS=1
+          bash "$BENCH/launch_ours.sh" || { tail -n 25 "$OUT"/log/ours-*; exit 1; }
+          tail -n 3 "$OUT"/log/ours-*
+          python -c 'import os,json,platform; print(platform.platform());print(len(json.load(open("work/cores.json"))))'
+          lscpu | grep 'Model name' > "work/host-$PART.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: batch-${{ matrix.part }}
+          path: |
+            work/lit/*.gz
+            work/own/*.gz
+            work/host-*.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+          overwrite: true

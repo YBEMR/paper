@@ -148,6 +148,102 @@ $\mathcal X_{\mathrm{opt}}$ 中通过时序和连续温度检验的方案构成�
 
 例如，若第一阶段仅获得一个初始调度方案，该方案可行而优化后的方案未通过连续温度检验，QLDP 仍可返回初始调度方案，F-QLDP 则会漏掉该可行解。若优化前后的方案均可行，但初始调度方案的系统总能耗较低，舍弃该方案也会造成一定的能耗损失。
 
+\clearpage
+记设备映射筛选后保留的初始调度方案集合为 $\mathcal X_{\mathrm{sel}}$，初始调度方案 $\boldsymbol x$ 经细粒度频率与时序优化后所得的调度方案为 $\boldsymbol y$。热感知多场景快速联合调度算法的具体过程如算法\ref{alg:fqldp}所示。
+
+\begin{algorithm}[H]
+  \caption{热感知多场景快速联合调度算法（F-QLDP）}
+  \label{alg:fqldp}
+  \centering\wuhao
+  \begin{minipage}{.97\linewidth}
+    \setlength{\baselineskip}{13.8pt}
+    \renewcommand{\algorithmicrequire}{\textbf{输入：}}
+    \renewcommand{\algorithmicensure}{\textbf{输出：}}
+    \algrenewcommand\alglinenumber[1]{\normalfont #1}
+    \begin{algorithmic}[1]
+    \Require 多场景任务流、平台模型参数、初始运行状态、温度上限 $T_{\max}$ 及搜索控制参数
+    \Ensure 调度方案 $\boldsymbol x^{\mathrm{out}}$ 及其系统总能耗，或相应的求解状态
+    \State \algorithmicif\ 入口热历史未通过温度检验 \algorithmicthen\ \Return 入口热历史无效
+    \State \algorithmicif\ 已获得不可行性证明 \algorithmicthen\ \Return 已证不可行
+    \State 对各场景 $s$，按算法\ref{alg:mp-local}构造候选局部配置集合 $\mathcal M_s$
+    \State 取 $N_{\mathrm{init}}=4$，按算法\ref{alg:mp-search}第 1 至 16 行进行多场景联合搜索，得到 $\mathcal X_{\mathrm{init}}$
+    \State \algorithmicif\ $\mathcal X_{\mathrm{init}}=\varnothing$ \algorithmicthen\ \Return 在给定搜索范围内未找到可行方案
+    \State $\mathcal X_{\mathrm{sel}}\gets\mathcal X_{\mathrm{init}}$，$\mathcal X_{\mathrm{safe}}\gets\varnothing$
+    \If{$|\mathcal X_{\mathrm{init}}|>2$}
+      \For{$\boldsymbol x\in\mathcal X_{\mathrm{init}}$}
+        \For{$u\in\{G,N\}$}
+          \State 按式\eqref{eq:fqldp-screen-frequencies}和式\eqref{eq:fqldp-screen-states}确定各请求的候选状态
+          \State 按式\eqref{eq:mp-dp-energy-recurrence}和式\eqref{eq:mp-dp-prefix-minimum}递推，由式\eqref{eq:fqldp-device-estimate}求得 $\widehat E_u(\boldsymbol x)$
+        \EndFor
+        \State 按式\eqref{eq:fqldp-mapping-estimate}计算 $\widehat E(\boldsymbol x)$
+      \EndFor
+      \State 按 $\widehat E(\boldsymbol x)$ 升序选取两个方案构成 $\mathcal X_{\mathrm{sel}}$，估计能耗相同时按生成顺序选取
+    \EndIf
+    \For{在搜索时限内按生成顺序依次考察 $\mathcal X_{\mathrm{sel}}$ 中的方案 $\boldsymbol x$}
+      \State 固定 $\boldsymbol x$ 中各请求的执行设备及设备内执行顺序
+      \State 固定 NPU 的执行时序，按算法\ref{alg:mp-single-dp}在全部可用频率下优化 GPU
+      \State 固定更新后的 GPU 执行时序，按算法\ref{alg:mp-single-dp}在全部可用频率下优化 NPU，得到 $\boldsymbol y$
+      \State \algorithmicif\ $\boldsymbol y$ 未通过完整时序检验 \algorithmicthen\ \textbf{continue}
+      \State 计算 $E_{\mathrm{sys}}(\boldsymbol y)$，检验各监测节点的连续温度约束
+      \If{连续温度检验通过}
+        \State $\mathcal X_{\mathrm{safe}}\gets\mathcal X_{\mathrm{safe}}\cup\{\boldsymbol y\}$
+      \EndIf
+    \EndFor
+    \State \algorithmicif\ $\mathcal X_{\mathrm{safe}}=\varnothing$ \algorithmicthen\ \Return 在给定搜索范围内未找到可行方案
+    \State 按式\eqref{eq:mp-best-certified-solution}确定 $\boldsymbol x^{\mathrm{out}}$
+    \State \Return $\boldsymbol x^{\mathrm{out}}$，$E_{\mathrm{sys}}(\boldsymbol x^{\mathrm{out}})$
+    \end{algorithmic}
+  \end{minipage}
+\end{algorithm}
+
+\FloatBarrier
+算法\ref{alg:fqldp}第 7 至 16 行根据估计能耗筛选设备映射，筛选时不回溯各请求的执行路径。第 17 至 26 行以保留的初始调度方案为起点，进行细粒度频率与时序优化及完整电热评价。
+
+估计能耗较低的方案经优化后，其系统总能耗未必较低。因此，当保留两个方案时，即使第一个方案经优化后已通过时序和连续温度检验，在搜索时限内仍需考察另一个方案。
+
+\newpage
+\subsection{算法复杂度分析}
+\label{subsec:fqldp-complexity}
+
+F-QLDP 与 QLDP 获得初始调度方案的过程相同，以下分析后续计算开销。
+
+\textbf{（1）设备映射筛选}\par\nopagebreak[4]
+
+设加速器 $u$ 上有 $n_u$ 个请求，可选频率数为 $M_u$，每个请求的主推理完成时间窗至多覆盖 $W_u$ 个网格点。筛选时仅考察原运行频率及其上下各两档，采样间隔为 $5\Delta t$。由式\eqref{eq:fqldp-screen-frequencies}和式\eqref{eq:fqldp-screen-states}可知，候选频率数和采样时刻数的上限分别为
+\begin{equation}
+  \widehat M_u=\min\{M_u,5\},\qquad
+  \widehat W_u=\left\lceil W_u/5\right\rceil .
+  \label{eq:fqldp-screen-bounds}
+\end{equation}
+
+每个请求至多对应 $\widehat W_u\widehat M_u$ 个状态。利用式\eqref{eq:mp-dp-prefix-minimum}中的前缀最小值后，每个状态至多需比较 $\widehat M_u$ 个转移代价，故单加速器递推的时间复杂度为 $O(n_u\widehat W_u\widehat M_u^2)$。筛选时仅需保存相邻两层的状态代价，所需空间为 $O(\widehat W_u\widehat M_u)$。
+
+\textbf{（2）算法总体计算开销}\par\nopagebreak[4]
+
+记单个方案的能耗估计、细粒度频率与时序优化及完整电热评价的时间上界分别为 $T_{\mathrm{est}}$、$T_{\mathrm{opt}}$ 和 $T_{\mathrm{eval}}$。计入设备内请求排序开销，结合第\ref{subsec:mp-feasibility-and-complexity}节的分析，有
+\begin{equation}
+  \begin{aligned}
+    T_{\mathrm{est}}&=O\!\left(n\log(n+1)+\sum\nolimits_{u\in\mathcal U} n_u\widehat W_u\widehat M_u^2\right),\\
+    T_{\mathrm{opt}}&=O\!\left(N_H+n\log(n+1)+\sum\nolimits_{u\in\mathcal U} n_u W_u M_u^2\right),\\
+    T_{\mathrm{eval}}&=O\!\left(n\log(n+1)+N_{\mathrm{evt}}+N_{\mathrm{sub}}\right).
+  \end{aligned}
+  \label{eq:fqldp-stage-cost}
+\end{equation}
+
+其中，$n$ 为请求总数，$N_H$ 为调度窗口内的网格点数，$N_{\mathrm{evt}}$ 和 $N_{\mathrm{sub}}$ 分别为功耗事件区间数及细分生成的子区间数。随调度方案变化的参数取相应的上界。
+
+记初始调度方案数为 $r=|\mathcal X_{\mathrm{init}}|$。仅当 $r>2$ 时，需对全部 $r$ 个方案估计能耗。由式\eqref{eq:fqldp-evaluation-count}可知，F-QLDP 在上述三个环节所需的总时间 $T$ 满足
+\begin{equation}
+  T\leq
+  \begin{cases}
+    r(T_{\mathrm{opt}}+T_{\mathrm{eval}}), &0\leq r\leq 2,\\
+    rT_{\mathrm{est}}+2(T_{\mathrm{opt}}+T_{\mathrm{eval}}), &2<r\leq 4.
+  \end{cases}
+  \label{eq:fqldp-time-bound}
+\end{equation}
+
+对于相同的 $r$，QLDP 在上述环节所需的时间不超过 $rT_{\mathrm{opt}}+2rT_{\mathrm{eval}}$。由于初始调度方案数量上限固定，各方案依次处理，辅助空间可重复使用，故两种算法的最坏时间复杂度和辅助空间复杂度分别同阶。当减少的优化及评价开销超过新增的筛选开销时，F-QLDP 可缩短求解时间。
+
 % 以下为原研究路线的提纲，仅供回溯。
 % \section{求解瓶颈与总体思路}
 % 沿用第三章模型，说明搜索代价与可复用的运算。

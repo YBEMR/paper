@@ -1,11 +1,11 @@
 # 正式算法登记
 
-更新于 2026-12-28。见 [D287 选择记录](RESEARCH_BRIEF.md)和[机器可读登记](FORMAL_ALGORITHMS.json)。
+更新于 2026-12-28。见 [D288 选择记录](RESEARCH_BRIEF.md)和[机器可读登记](FORMAL_ALGORITHMS.json)。
 
 | 章节 | 论文算法名称 | 英文名称 | 固定实现及实验标签 |
 |---|---|---|---|
-| 第三章 | 热感知多场景联合调度算法 **QLDP** | Quota-Based Layered Search and Dynamic Programming | D285 第二批 `Lean`，第四章对照 `F4` |
-| 第四章 | 热感知多场景快速联合调度算法 **F-QLDP** | Fast QLDP | 三机制版 `Freq2` |
+| 第三章 | 热感知多场景联合调度算法 **QLDP** | Quota-Based Layered Search and Dynamic Programming | D285 第二批 `Lean`，第四章对照 `QLDP`，历史标签 `F4` |
+| 第四章 | 热感知多场景快速联合调度算法 **F-QLDP** | Fast QLDP | `P-Full`，记录标签 `Full` |
 
 第三章沿用 D286 选定的实现。[算法正文](thesis/chapters/03-mixedprefix.tex)、[实验及小结](thesis/chapters/03-06-experiments.tex)使用 QLDP。[原修改清单](research/formal_algorithm_registry/lean_section_34.md)和已冻结数据沿用当时的标识。第四章已选定实现，正文尚未启用。路径、文件名及历史回执不能单独用来判断算法版本。
 
@@ -56,29 +56,47 @@ python research/formal_algorithm_registry/check_ch3.py --algorithm QLDP --checko
 
 ## 第四章正式算法 F-QLDP
 
-以[独立验证提交](https://github.com/YBEMR/paper/commit/9ee5957c022bcd8d448555881eef76129cd73935)的 [runner.py](research/x1_ch4_lean_holdout_20261227/runner.py) 和 [reduced.py](research/x1_ch4_lean_holdout_20261227/reduced.py) 为准。沿用 QLDP 的局部配置、逐层筛选、时序重建、入口温度功耗修正和连续电热检验。层宽和完整组合时序检查上限各 384，最多考察 4 个设备映射。600 s 是搜索保护上限。
+D288 保留论文名称，选定 **P-Full**，固定[独立验证提交](https://github.com/YBEMR/paper/commit/ba71fddb91ee3e0d37181edbe9aa0f09fabcff82)。[批处理入口](research/x1_ch4_full_generalization_20261228/run.py)对同一输入分别运行 `QLDP` 和 `Full`。后者是第四章正式实现。此前的 `P`、`P2`、`Grid` 和 `Freq2` 均须按各自实验解释。
 
-| 机制 | F-QLDP 的执行规则 |
+### 与 QLDP 的衔接
+
+任务与多场景模型、时序约束、连续温度上限及系统总能耗目标沿用第三章。保留分类配额、逐层筛选与完整时序构造。层宽及组合检查上限各为 384，最多获得 4 个设备映射不同且时序可行的初始调度方案。保护时限仍为 600 s。
+
+| 环节 | 生效规则 |
 |---|---|
-| 设备映射自适应终止 | 顺序取得不同映射的时序可行初解，每取得一个即调频并检验。已考察至少两个且已有可行调频方案时停止。否则继续至首次满足条件、候选耗尽或达到上限。 |
-| 频率邻域搜索 | 固定映射及设备内顺序。每个请求只取同一设备上与初始频率相差不超过两档的可用频率。时间步长仍为 0.1 ms，不作时间抽样或双向时间窗裁剪。 |
-| 选择性电热评价 | 先对调频方案做完整电热评价。仅当所有已考察的调频方案均不可行时，补查对应的初始方案。从已通过检验的方案中选取系统总能耗最低者。 |
+| 基于调频后能耗估计的设备映射筛选 | 初始方案不超过 2 个时全部保留。否则在各方案的设备映射及设备内执行顺序下，分别估计 GPU 和 NPU 的能耗。按两者之和从小到大选取 2 个方案。估计值按焦耳保留 10 位小数后相同的，按原顺序优先。入选后按原顺序处理。 |
+| 细粒度频率与时序优化 | 沿用 QLDP 的动态规划，固定设备映射及设备内执行顺序，依次优化 GPU 和 NPU。采用 0.1 ms 时间网格并考察相应设备全部可用频率。 |
+| 选择性电热评价 | 仅对第二阶段优化所得的方案进行完整电热评价，最多 2 个。保留满足时序及连续温度约束的方案中系统总能耗最低者。若均失败，则报告未找到可行方案，不补查初始方案或其余映射。 |
 
-### 版本核对与实验引用
+[映射筛选](research/x1_ch4_potential_20261228/run.py)中的[能耗估计](research/x1_ch4_potential_20261228/score.py)沿用入口温度下的功耗修正。以各请求在初始方案中的主推理完成时刻为基准，按 0.5 ms 间隔取样，仅考虑同一设备的初始频率及其上下各 2 档。估计时暂不处理另一加速器的后处理冲突，只计算代价，不回溯排程。上述近似仅用于排序。正式优化使用[全频率求解入口](research/x1_ch4_radius_20261228/run.py)调用 [Lean 的 retime](research/x1_ch3_exact_plus_slim_20261226/variants.py)。最终仍按完整电热模型验收。筛选可能舍弃较好的映射，省略初始方案评价也可能漏掉可行解。
 
-先按第三章步骤准备 `LEAN_ROOT` 和 `EXACT_ROOT`。另取未使用的路径检出第四章批处理入口，在当前登记所在仓库执行下列命令。
+### 版本核对
+
+按第三章步骤准备 `LEAN_ROOT` 和 `EXACT_ROOT`，另取两个未使用的路径。以下命令在包含 D288 登记的仓库根目录运行。若已准备相同版本的工作区，直接指定相应路径即可。
 
 ```bash
-export FAST_ROOT="$PWD/../paper-fqldp-9ee5957"
+export PFULL_ROOT="$PWD/../paper-pfull-ba71fdd"
+export FAST_ROOT="$PWD/../paper-fast-support-9ee5957"
+git worktree add --detach "$PFULL_ROOT" ba71fddb91ee3e0d37181edbe9aa0f09fabcff82
 git worktree add --detach "$FAST_ROOT" 9ee5957c022bcd8d448555881eef76129cd73935
-python research/formal_algorithm_registry/check_ch4.py --algorithm F-QLDP --arm Freq2 \
-  --checkout "$FAST_ROOT" --lean-checkout "$LEAN_ROOT" --exact-checkout "$EXACT_ROOT"
+unset R_DIR P_DIR C_DIR
+python -I -S -B research/formal_algorithm_registry/check_ch4.py --algorithm F-QLDP --arm Full \
+  --checkout "$PFULL_ROOT" --fast-checkout "$FAST_ROOT" \
+  --lean-checkout "$LEAN_ROOT" --exact-checkout "$EXACT_ROOT"
 ```
 
-静态核对覆盖批处理入口、启动脚本、调频内核、输入清单、底层回执和第三章各级依赖。`--arm Freq2` 用于核对记录标签。求解器由 [launch.sh](research/x1_ch4_lean_holdout_20261227/launch.sh) 启动，一个批次包含 `F4`、`AS2` 和 `Freq2`。`AS2` 仅启用自适应终止和选择性电热评价。运行还需按[复现说明](research/x1_ch4_lean_holdout_20261227/METHOD.md)核对实际绑定、输入、参数及验收记录。
+`--arm Full` 用于核对记录标签。实际批处理由 [launch.sh](research/x1_ch4_full_generalization_20261228/launch.sh) 启动。检查程序核对固定提交、入口及其依赖、任务清单、对照与历史回执。还需按[复现说明](research/x1_ch4_full_generalization_20261228/METHOD.md)核对实际运行与输出。旧工作区 `FAST_ROOT` 提供加载环境、映射生成和共享模块。归档中的 `id4.json` 标记的是当时登记的旧依赖，当前求解版本以 `Full` 的实际调用为准。
 
-- [独立验证](research/x1_ch4_lean_holdout_20261227)使用种子 2026122704 生成的 1,850 组输入，区别于第三章原批次。见[逐条表](research/x1_ch4_lean_holdout_20261227/tables/paired.csv)与[汇总表](research/x1_ch4_lean_holdout_20261227/tables/summary.csv)。QLDP、AS2、F-QLDP 解出的 1,687 组逐条相同。能耗增幅按共同成功工况逐条计算后平均。平均 CPU 时间包含失败调用。
-- [六方对照](https://github.com/YBEMR/paper/tree/7a2aaeefa33adb312b5f4d3e1f1b26e515e21e84/research/x1_ch4_six_way_20261227)在同一批输入上通过 [ours.py](research/x1_ch4_six_way_20261227/ours.py) 复用上述两个正式版本，与 Zhou、Li、CAuWS、Yao-GE 对比。六方共同成功 1,268 组。计时环境不同，绝对时间与能耗数据按各批次及各自交集单独引用。
+复现时从 `PFULL_ROOT` 运行冻结的 `reproduce.sh`，使用该提交的旧登记复核原始回执。若在新版仓库调用原归档脚本，先为该次调用指定 `REG="$PFULL_ROOT/research/formal_algorithm_registry"`。不要以旧回执代替本节的现行核对。
+
+### 第四章实验引用
+
+| 用途 | 数据及引用范围 |
+|---|---|
+| 版本选择 | [频率范围实验](research/x1_ch4_radius_20261228)共 4,450 组。在[汇总表](research/x1_ch4_radius_20261228/tables/summary.csv)中对照 `QLDP` 与 `Full`，两者共同成功 3,725 组。与全部版本的交集 3,724 组分开。 |
+| 独立验证 | [新输入](research/x1_ch4_full_generalization_20261228)共 2,600 组，常规批和高温高负载批分别共同成功 1,668/1,850 和 467/750 组。两者成功集一致。平均 CPU 时间降幅分别为 43.11% 和 52.95%。见[逐条结果](research/x1_ch4_full_generalization_20261228/tables/paired.csv)、[分组汇总](research/x1_ch4_full_generalization_20261228/tables/summary.csv)与[阶段用时](research/x1_ch4_full_generalization_20261228/tables/timing.csv)。 |
+
+独立验证中每组运行两轮，交换顺序后对同一输入的 CPU 时间取平均。求解率和平均计算时间计入全部工况。能耗只在两者共同成功的工况上比较，逐组计算相对增幅再平均。两个批次合计平均计算时间降低 45.40%，平均相对能耗增加 0.00290%。这些数据只说明已测工况下的表现。历史六方对照中的第四章算法为 Freq2，不能作为 P-Full 的文献对照。
 
 ## 第三章历史版本
 
@@ -119,7 +137,17 @@ python research/formal_algorithm_registry/check_ch3.py --checkout <旧比较工�
 
 ## 第四章历史版本（仅供回溯）
 
-D287 已用 F-QLDP 替代该路线。原标识为 `ch4-early-direct-v1`。机制固定在 `a4281f66568b7d887b3916faa6c165c74d3e9407`，独立输入接口固定在 `911f4afc63fa12e74db58b4d8faf4cac75bece8f`。统一运行器固定在 `423c9417f3085be7e7f9f78280f3bc52690efaa2`。
+### D287 的三机制版 Freq2
+
+D288 已用 P-Full 替代 Freq2，论文名称 F-QLDP 保持不变。Freq2 采用自适应终止、上下两档调频和调频方案均不可行时补查初始方案的规则。在该版[独立验证](research/x1_ch4_lean_holdout_20261227)中，`F4`、`AS2` 和 `Freq2` 分别对应 QLDP、旧两机制消融和 D287 的 F-QLDP。[六方对照](research/x1_ch4_six_way_20261227)沿用旧版，六方共同成功 1,268 组。详见[替换前的登记](https://github.com/YBEMR/paper/blob/ba71fddb91ee3e0d37181edbe9aa0f09fabcff82/FORMAL_ALGORITHMS.md)。
+
+```bash
+python research/formal_algorithm_registry/check_ch4.py --algorithm Freq2 --arm Freq2 --checkout "$FAST_ROOT"
+```
+
+### 定时提前调频版
+
+D287 已用当时的 F-QLDP 替代该路线。原标识为 `ch4-early-direct-v1`。机制固定在 `a4281f66568b7d887b3916faa6c165c74d3e9407`，独立输入接口固定在 `911f4afc63fa12e74db58b4d8faf4cac75bece8f`。统一运行器固定在 `423c9417f3085be7e7f9f78280f3bc52690efaa2`。
 
 旧版沿用低成本配额生成、窗口调度和连续安全认证。首份安全排程在 14 秒内交付时暂停搜索，执行最多 3 秒的直接热感知调频，再恢复同一个搜索状态。正常搜索分界为 17 秒，末段继续直接热感知全局频率优化。提前阶段和末段合用最多 4 个映射名额。
 

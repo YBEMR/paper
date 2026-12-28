@@ -473,25 +473,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 上述约束尚未考虑多个请求在同一加速器上的累计负载。为进一步缩小配额搜索范围，本文以任务模板时长 $T_{\mathrm{tpl}}$ 作为设备负载上限 $B$，仅对满足 $L(\boldsymbol q)\leq B$ 的配额进行筛选。
 
-枚举前 $K-1$ 类配额，记固定这些配额且令 $q_K=0$ 时，GPU 和 NPU 的计算负载分别为 $G_0$ 和 $N_0$。随着第 $K$ 类配额 $q_K$ 增大，GPU 的计算负载相应减少，NPU 的计算负载相应增加，即
-\begin{equation}
-  \begin{aligned}
-    L_G(\boldsymbol q)&=G_0-q_K\tau_{K,G},\\
-    L_N(\boldsymbol q)&=N_0+q_K\tau_{K,N}.
-  \end{aligned}
-  \label{eq:mp-quota-last-loads}
-\end{equation}
-
-结合两个加速器的负载限制及第 $K$ 类配额的上下限，可得
-\begin{equation}
-  \begin{aligned}
-    q_K &\geq\max\!\left\{q_K^{\min},\left\lceil\frac{G_0-B}{\tau_{K,G}}\right\rceil\right\},\\
-    q_K &\leq\min\!\left\{q_K^{\max},\left\lfloor\frac{B-N_0}{\tau_{K,N}}\right\rfloor\right\}.
-  \end{aligned}
-  \label{eq:mp-quota-last-range}
-\end{equation}
-
-由此，每固定一组前 $K-1$ 类配额，只需枚举上述区间内的整数。若区间为空，则跳过当前组合。
+在枚举配额的过程中，当固定前 $K-1$ 类配额后，随着第 $K$ 类配额 $q_K$ 的增大，GPU 的计算负载相应减小，NPU 的计算负载相应增大。因此，可根据两个加速器的负载限制进一步确定 $q_K$ 的取值范围，仅枚举该范围内的整数。
 
 以包含两类请求的场景为例，给定频率组合下的配额搜索空间如图\ref{fig:mp-quota-screening}所示。
 
@@ -610,7 +592,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \State $\mathcal M_s\gets\varnothing$
     \For{$(f_G,f_N)\in\mathcal F_G\times\mathcal F_N$}
       \State \algorithmicif\ $\exists i:\min_{u\in\mathcal U}\tau_{k_i,u}>w_i$ \algorithmicthen\ \textbf{continue}
-      \State 确定 $q_k^{\min},q_k^{\max}$，按式\eqref{eq:mp-quota-last-range}枚举满足负载限制的配额
+      \State 根据式\eqref{eq:mp-quota-deadline-bounds}确定各类配额的上下限，枚举满足 $L(\boldsymbol q)\leq B$ 的配额
       \State 按 $(E_{\mathrm a}^{\mathrm{ref}},L,\boldsymbol q)$ 和 $(L,E_{\mathrm a}^{\mathrm{ref}},\boldsymbol q)$ 分别选取最小项，构成集合 $\mathcal Q$
       \State $\mathcal A\gets[\,]$
       \For{$\boldsymbol q\in\mathcal Q$ 及四种交织相位组合 $\boldsymbol\phi$}
@@ -678,7 +660,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 对于逐层筛选所得的完整组合，本文按照累计评分升序依次进行考察。根据各局部配置确定请求的执行设备和运行频率，按照请求释放顺序重新构造整个任务流的执行时序。构造过程中，各加速器的可用时刻、当前运行频率及后处理资源的占用情况在场景切换时保持连续，并根据式\eqref{eq:mp-decision-domain}至式\eqref{eq:mp-shared-postprocess}检验完整执行时序是否满足约束。
 
-考虑到第二阶段将进一步优化各请求的运行频率与执行时刻，对于具有相同设备映射的多个配置组合，本文仅保留其中首个通过完整时序检验的方案。记时序可行的初始调度方案集合为 $\mathcal X_{\mathrm{init}}$。当已获得给定数量的不同设备映射，或候选组合检查次数、搜索时间中的任一项达到上限时，停止搜索。
+考虑到第二阶段将进一步优化各请求的运行频率与执行时刻，对于具有相同设备映射的多个配置组合，本文仅保留其中首个通过完整时序检验的方案。记时序可行的初始调度方案集合为 $\mathcal X_{\mathrm{init}}$。在给定的搜索时限内，当已获得 $N_{\mathrm{init}}$ 个设备映射不同的初始调度方案，或已考察完最后一层保留的全部组合时，停止搜索。
 
 局部配置的参考系统能耗在给定参考温度下计算，且未考虑场景间的热状态演化，因而配置组合的累计评分仅用于搜索过程中的候选筛选。为确定初始调度方案的系统总能耗及温度可行性，还需对整个任务流进行电热评价。
 
@@ -708,7 +690,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
       \State 按评分次序补充其余组合，使 $\mathcal C_s$ 至多包含 $W$ 项
     \EndFor
     \State $\mathcal X_{\mathrm{init}}\gets\varnothing$，$\mathcal X_{\mathrm{safe}}\gets\varnothing$
-    \For{在搜索时限内按累计评分升序考察 $\mathcal C_S$ 中至多 $N_{\mathrm{chk}}$ 项}
+    \For{在搜索时限内按累计评分升序依次考察 $\mathcal C_S$ 中的组合}
       \State \algorithmicif\ 当前设备映射已在 $\mathcal X_{\mathrm{init}}$ 中出现 \algorithmicthen\ \textbf{continue}
       \State 构造整个任务流的执行时序，得到方案 $\boldsymbol x$
       \If{完整时序检验通过}
@@ -800,23 +782,18 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 其中，初始状态满足 $F_0(0,f_u^{(0)})=0$，其余初始状态及不可达状态的代价均为正无穷。\par
 \end{samepage}
 
-\textbf{（3）基于前缀最小值的状态转移加速}\par\nopagebreak[4]
+在状态转移过程中，不同状态可能需要重复遍历相同的前驱状态。为减少计算开销，记加速器在频率 $f$ 下的累计空闲能耗为 $A_f(t)=E_{\mathrm{idle}}(0,t;f)$，则相邻请求之间的空闲能耗为 $E_{\mathrm{idle}}(t',s;f')=A_{f'}(s)-A_{f'}(t')$。
 
-为减少状态转移过程中对可行前驱状态的重复遍历，定义加速器在频率 $f$ 下的累计空闲能耗为 $A_f(t)=E_{\mathrm{idle}}(0,t;f)$，则相邻请求之间的空闲能耗可表示为
-\[
-  E_{\mathrm{idle}}(t',s;f')=A_{f'}(s)-A_{f'}(t').
-\]
-
-对于给定的前驱频率 $f'$ 和当前状态 $(t,f)$，$A_{f'}(s)$ 与频率切换增量能耗均与 $t'$ 无关。因此，将上述空闲能耗表达式代入式\eqref{eq:mp-dp-energy-recurrence}，与前驱完成时刻 $t'$ 有关的最小化问题可表示为
+对于给定的当前状态 $(t,f)$ 和前驱频率 $f'$，将上述关系代入式\eqref{eq:mp-dp-energy-recurrence}，其中与前驱完成时刻 $t'$ 有关的最小化问题可表示为
 \begin{equation}
   \min_{t'\leq s-\sigma}
   \left\{F_{j-1}(t',f')-A_{f'}(t')\right\}.
   \label{eq:mp-dp-prefix-minimum}
 \end{equation}
 
-通过按时间顺序预先计算式\eqref{eq:mp-dp-prefix-minimum}中的前缀最小值，状态转移时只需查询截至 $s-\sigma$ 的最小值，即可获得相应频率下的最优可行前驱状态。
+因此，本文按照时间顺序分别计算各前驱频率下的前缀最小值，并记录相应的前驱完成时刻。状态转移时，只需查询截至 $s-\sigma$ 的前缀最小值，再比较各前驱频率对应的转移代价，即可确定最优可行前驱状态。
 
-利用前缀最小值后，每个状态只需对前驱频率进行比较，避免重复遍历可行前驱时刻。完成全部请求的状态递推后，计入最后一个请求完成至调度窗口结束期间的空闲能耗，回溯总代价最小的路径，即可得到在设备内执行顺序及另一加速器执行时序给定条件下，采用上述近似能耗模型的单设备离散优化问题的最优解。单设备优化过程如算法\ref{alg:mp-single-dp}所示。
+完成全部请求的状态递推后，计入最后一个请求主推理完成至调度窗口结束期间的空闲能耗，回溯总代价最小的路径，即可得到在设备内执行顺序及另一加速器执行时序给定条件下，采用上述近似能耗模型的单设备离散优化问题的最优解。单设备优化过程如算法\ref{alg:mp-single-dp}所示。
 
 \begin{algorithm}[H]
   \caption{单设备动态规划频率与时序优化}
@@ -848,7 +825,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
   \end{minipage}
 \end{algorithm}
 
-\textbf{（4）细粒度优化过程}\par\nopagebreak[4]
+\textbf{（3）细粒度优化过程}\par\nopagebreak[4]
 
 对于第一阶段获得的初始调度方案 $\boldsymbol x\in\mathcal X_{\mathrm{init}}$，本文首先固定 NPU 的执行时序，调用算法\ref{alg:mp-single-dp}优化 GPU 上各请求的运行频率与执行时刻，再依据更新后的 GPU 执行时序优化 NPU。两个加速器的优化过程均采用各自在调度窗口起点处的温度估算设备能耗。
 
@@ -870,14 +847,14 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 \begin{samepage}
 \textbf{（1）分类配额搜索与筛选}\par\nopagebreak[4]
 
-对给定频率组合，记第 $k$ 类任务在截止时间约束下的配额取值数为 $R_k=q_k^{\max}-q_k^{\min}+1$。全部配额向量数 $Q$ 及前 $K-1$ 类配额的组合数 $Q_-$ 分别为
+对于给定的频率组合，根据各类配额的上下限可知，配额向量的取值组合数为
 \begin{equation}
-  Q=\prod_{k=1}^{K}R_k,\qquad Q_-=\prod_{k=1}^{K-1}R_k .
+  Q=\prod_{k=1}^{K}\left(q_k^{\max}-q_k^{\min}+1\right).
   \label{eq:mp-quota-enumeration-count}
 \end{equation}
 \end{samepage}
 
-每固定一组前 $K-1$ 类配额，按式\eqref{eq:mp-quota-last-range}计算末类配额区间。记各区间内的整数总数为 $Q_{\mathrm{legal}}$。枚举时分别记录参考增量能耗最低和最大设备负载最小的配额。任务类别数固定时，每个配额只需常数次比较和更新，故枚举与筛选的时间复杂度为 $O(Q_-+Q_{\mathrm{legal}})$，最坏情况下为 $O(Q)$，辅助空间复杂度为 $O(1)$。
+在枚举过程中，本文根据设备负载限制进一步缩小配额搜索范围，并分别记录参考增量能耗最低和最大设备负载最小的配额。当任务类别数固定时，每个配额仅需常数次计算与比较，且无需保存全部配额。因此，配额枚举与筛选的最坏时间复杂度为 $O(Q)$，辅助空间复杂度为 $O(1)$。
 
 每种频率组合下至多选取两个配额，各考察四种相位组合，故至多对八种设备映射进行局部时序检验。
 
@@ -889,7 +866,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
 
 记第 $s$ 层实际生成的组合数为 $B_s$，则 $B_1=m_1$，当 $s\geq 2$ 时，$B_s\leq Wm_s$。设备映射编号按固定字长计算，散列表按平均查找开销计算。构造或比较长度为 $s$ 的配置序列至多需 $O(s)$ 的时间，故逐层扩展、排序与筛选的时间复杂度为 $O(\sum_{s=1}^S sB_s\log(B_s+1))$。仅保存相邻两层的组合，辅助空间复杂度为 $O(\max_s sB_s)$。
 
-记调度窗口内的网格点数为 $N_H=H/\Delta t+1$，单个请求的最大相对截止时间对应的网格长度为 $W_d$，请求总数为 $n$。计入后处理占用表的初始化和发生冲突时的逐网格顺延，构造一次完整执行时序需 $O(N_H+n(W_d+1))$ 的时间和 $O(N_H+n)$ 的辅助空间。逐层筛选后至多考察 $\min\{W,N_{\mathrm{chk}}\}$ 个完整组合，选取至多 $N_{\mathrm{init}}$ 个设备映射不同的初始调度方案。
+记调度窗口内的网格点数为 $N_H=H/\Delta t+1$，单个请求的最大相对截止时间对应的网格长度为 $W_d$，请求总数为 $n$。计入后处理占用表的初始化和发生冲突时的逐网格顺延，构造一次完整执行时序需 $O(N_H+n(W_d+1))$ 的时间和 $O(N_H+n)$ 的辅助空间。逐层筛选后，至多考察 $W$ 个完整组合，从中选取至多 $N_{\mathrm{init}}$ 个设备映射不同的初始调度方案。
 
 \textbf{（3）细粒度频率与时序优化}\par\nopagebreak[4]
 
@@ -915,7 +892,7 @@ $|T_v(t)-T_v(t^\ast)|\leq D_\ell |t-t^\ast|\leq h_\ell D_\ell/2$。
     \toprule
     \textbf{主要环节} & \textbf{时间复杂度} & \textbf{辅助空间复杂度} \\
     \midrule
-    配额枚举与筛选 & $O(Q_-+Q_{\mathrm{legal}})$ & $O(1)$ \\
+    配额枚举与筛选 & $O(Q)$ & $O(1)$ \\
     补充设备映射构造 & $O(n_{\mathrm{tpl}})$ & $O(n_{\mathrm{tpl}})$ \\
     逐层组合与筛选 & $O(\sum_s sB_s\log(B_s+1))$ & $O(\max_s sB_s)$ \\
     单次完整时序构造 & $O(N_H+n(W_d+1))$ & $O(N_H+n)$ \\

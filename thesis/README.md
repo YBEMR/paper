@@ -22,7 +22,7 @@
 - [云端编译记录](https://github.com/YBEMR/paper/blob/thesis-pdf/build.json) 中的 `source_commit` 对应编译所用提交，`thesis_tree` 是当时的论文目录哈希。若源码已更新，请先查本次编译状态。无法直接读 PDF 时，可在 [thesis-pdf 分支](https://github.com/YBEMR/paper/tree/thesis-pdf) 查看 `p001-010.txt` 等按 PDF 页序划分的正文。
 
 - 阅读顺序以 [main.tex](main.tex) 中启用的章节为准。旧的 `research/latex/` 仅用于历史对照。涉及论文题名时，以当前 [metadata.tex](metadata.tex) 为准。
-- 第二章见 [02-foundations.tex](chapters/02-foundations.tex)。第三章见 [03-mixedprefix.tex](chapters/03-mixedprefix.tex)，其中还引用[任务与场景模型](chapters/03-02-01-task-scenes.tex)和[实验部分](chapters/03-06-experiments.tex)。节号从正文核对，文件名可能沿用旧编号。
+- 第二章见 [02-foundations.tex](chapters/02-foundations.tex)。第三章的 QLDP 见 [03-mixedprefix.tex](chapters/03-mixedprefix.tex)，其中还引用[任务与场景模型](chapters/03-02-01-task-scenes.tex)和[实验部分](chapters/03-06-experiments.tex)。文件名和交叉引用标签保持不变。第四章的 F-QLDP 已[登记](../FORMAL_ALGORITHMS.md)，[章节文件](chapters/04-search.tex)尚未在主文件中启用。
 - 批注中的疑问供讨论使用。页码、公式和排版以 PDF 为准，符号和推导请结合 TeX 阅读。提取文本不包含图形，数学符号可能失真。
 - 师兄的原稿在本仓库以 `main.pdf` 保存。已核对其 Git 文件哈希为 `c42b3444216558971c465e4b6c5d747e81031916`，与本地《草稿1.pdf》相同。[固定版本](https://github.com/YBEMR/paper/blob/4b5100568de3d685ced1a3e968bb2144ed8facd3/main.pdf)可用于复核。
 

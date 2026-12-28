@@ -34,7 +34,7 @@ def table(name,sha):
 rates=[128,144,160]
 temps=[25,30,35,40]
 arms=['Lean','Zhou','Li','CAuWS','Yao-GE']
-names=['MixedPrefix','Zhou','Li','CAuWS','Yao']
+names=['QLDP','Zhou','Li','CAuWS','Yao']
 A,B='Lean','R_Lean'
 tags={(x['rate'],x['ambient'],x['pair']):x['tag'] for x in manifest['thermal']}
 alls=set(tags.values())

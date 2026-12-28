@@ -143,7 +143,7 @@ from matplotlib.lines import Line2D
 from matplotlib.legend_handler import HandlerTuple
 colors=['#A23C39','#45749F']
 hatches=['','////']
-names=['MixedPrefix','独立场景调度算法']
+names=['QLDP','独立场景调度算法']
 def line(z):
     return dict(color=colors[z],lw=1.35,ls=['-','--'][z],marker=['o','s'][z],ms=4.8,
                 markeredgewidth=1,markerfacecolor=colors[z] if z==0 else 'white')

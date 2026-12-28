@@ -33,7 +33,7 @@ with data("tables/paired.csv","3672495408ebb63cbf02a9558413ecfc908bb497fafb58193
 with data("tables/five_way.csv","6138b15d823977b4849f95cdbd30dbdb08e92f9a67b4fb423a22f9f92eaa38c6").open() as fp:
     check={x['arm']:x for x in csv.DictReader(fp) if x['version']=='Lean' and x['panel']=='deadline'}
 arms=['Lean','Zhou','Li','CAuWS','Yao-GE']
-labels=['MixedPrefix','Zhou','Li','CAuWS','Yao']
+labels=['QLDP','Zhou','Li','CAuWS','Yao']
 deadlines=[19,21,23,25,30,35]
 def ok(t,a): return rows[t][a+'_status']=='ok'
 def energy(t,a):return float(rows[t][a+'_J'])

@@ -56,6 +56,74 @@ F-QLDP 沿用 QLDP 的两阶段求解框架，其总体流程如图\ref{fig:fqld
 
 F-QLDP 仅对优化后的调度方案进行完整电热评价，并从满足时序和连续温度约束的方案中选取系统总能耗最低者。
 
+\subsection{基于调频后能耗估计的设备映射筛选}
+\label{subsec:fqldp-mapping-screening}
+
+由第\ref{sec:fqldp-problem-analysis}节的分析可知，调整某一请求的运行频率，既会改变其主推理能耗，也可能影响同一加速器上后续请求可用于调频的时间余量。因此，在估计调频后的设备能耗时，需考虑相邻请求之间的时序关系。
+
+当初始调度方案超过两个时，需对各方案对应的设备映射进行筛选。筛选时只需比较各方案的估计能耗，无需求得各请求具体的运行频率和执行时刻。为此，本文在第\ref{subsec:mp-thermal-aware-dp}节所述动态规划方法的基础上，减少各请求的候选状态数量，分别估计两个加速器调频后的能耗。
+
+\textbf{（1）候选状态的确定}\par\nopagebreak[4]
+
+对于初始调度方案 $\boldsymbol x\in\mathcal X_{\mathrm{init}}$，设加速器 $u$ 上各请求的执行顺序为 $i_1,i_2,\ldots,i_{n_u}$。以 $i=i_j$ 表示其中第 $j$ 个请求，记其在该方案中的运行频率和主推理完成时刻分别为 $\bar f_i=f_{u,m_i}$ 和 $\bar c_i$。
+
+降低当前请求的运行频率可以利用已有的时间余量，适当提高其运行频率则可能为后续请求留出更多的时间余量。为兼顾上述两种情况，本文在加速器 $u$ 的可选频率集合中，选取原运行频率及其上下各两档作为候选频率，即
+\begin{equation}
+  \widehat{\mathcal F}_i=\{f_{u,m}\mid 1\leq m\leq M_u,\ |m-m_i|\leq 2\}.
+  \label{eq:fqldp-screen-frequencies}
+\end{equation}
+
+为减少考察的主推理完成时刻数量，本文取一次频率切换时长作为采样间隔，即 $\Delta t_{\mathrm e}=\delta_{\mathrm{sw}}=5\Delta t=0.5\,\mathrm{ms}$。若各请求均从调度窗口起点开始采样，则部分请求原有的主推理完成时刻可能被舍弃。例如，当 $\bar c_i=10.3\,\mathrm{ms}$ 时，与其相邻的两个采样时刻分别为 $10.0\,\mathrm{ms}$ 和 $10.5\,\mathrm{ms}$。
+
+为此，本文以各请求原有的主推理完成时刻为基准，向前、向后等间隔采样。结合式\eqref{eq:mp-dp-state-timing-constraints}，加速器 $u$ 上第 $j$ 个请求的候选状态集合为
+\begin{equation}
+  \widehat{\mathcal S}_j=\left\{(t,f)\ \middle|\
+  \begin{aligned}
+  & f\in\widehat{\mathcal F}_i,\quad
+  t=\bar c_i+\ell\Delta t_{\mathrm e},\quad\ell\in\mathbb Z,\\
+  & a_i+\tau_{k_i,u}(f)\leq t\leq\min\{d_i,H\}-\delta_{\mathrm{post}}
+  \end{aligned}
+  \right\}.
+  \label{eq:fqldp-screen-states}
+\end{equation}
+
+取 $\ell=0$ 和 $f=\bar f_i$，可知 $(\bar c_i,\bar f_i)\in\widehat{\mathcal S}_j$。由于初始调度方案已通过时序检验，相邻请求的上述状态之间均可进行转移，故采样后仍保留原有的执行路径。
+
+\textbf{（2）单设备调频后能耗估计}\par\nopagebreak[4]
+
+为分别估计两个加速器的能耗，本文在筛选时为各请求预留后处理时长，暂不检验两个加速器上请求之间的后处理资源冲突。
+
+记 $\widehat F_j(t,f)$ 为在上述候选状态集合内，从调度窗口起点执行至第 $j$ 个请求的状态 $(t,f)$ 时的最小近似设备能耗。取 $\widehat{\mathcal S}_0=\{(0,f_u^{(0)})\}$，令 $\widehat F_0(0,f_u^{(0)})=0$。
+
+对于状态 $(t,f)\in\widehat{\mathcal S}_j$，请求 $i$ 的主推理开始时刻为 $s=t-\tau_{k_i,u}(f)$。若前驱状态 $(t',f')\in\widehat{\mathcal S}_{j-1}$ 可达且满足 $t'+t_{\mathrm{sw}}(f',f)\leq s$，则可由该状态转移至当前状态。
+
+根据调度窗口起点处加速器的初始温度，按式\eqref{eq:mp-dp-interval-energy}计算状态转移过程中的近似设备能耗。将式\eqref{eq:mp-dp-energy-recurrence}中前驱状态的取值范围限定为上述可行前驱状态，即可递推求得 $\widehat F_j(t,f)$。不可达状态的代价为正无穷。
+
+完成全部请求的递推后，计入最后一个请求主推理完成至调度窗口结束期间的空闲能耗，得到加速器 $u$ 调频后的估计能耗
+\begin{equation}
+  \widehat E_u(\boldsymbol x)=\min_{(t,f)\in\widehat{\mathcal S}_{n_u}}
+  \left\{\widehat F_{n_u}(t,f)+E_{\mathrm{idle}}(t,H;f)\right\}.
+  \label{eq:fqldp-device-estimate}
+\end{equation}
+
+当加速器 $u$ 上无请求执行时，其估计能耗即为该加速器以初始频率 $f_u^{(0)}$ 在整个调度窗口内的空闲能耗。
+
+上述递推仍采用式\eqref{eq:mp-dp-prefix-minimum}中的前缀最小值。由于筛选时无需回溯执行路径，故只需保留相邻两层的状态代价，无需记录各状态的最优前驱。
+
+\textbf{（3）设备映射筛选}\par\nopagebreak[4]
+
+对于初始调度方案 $\boldsymbol x$，两个加速器调频后的估计能耗之和为
+\begin{equation}
+  \widehat E(\boldsymbol x)=\widehat E_G(\boldsymbol x)+\widehat E_N(\boldsymbol x).
+  \label{eq:fqldp-mapping-estimate}
+\end{equation}
+
+按 $\widehat E(\boldsymbol x)$ 从小到大选取两个方案，估计能耗相同时按生成顺序选取。若初始调度方案不超过两个，则省去上述估计过程，保留全部方案。
+
+由于两个加速器共用 CPU 的后处理资源，分别取得最小估计能耗的两条执行路径可能存在后处理资源冲突。因此，$\widehat E(\boldsymbol x)$ 仅用于设备映射筛选。
+
+对于保留的方案，第二阶段仍在各加速器的全部可用频率范围内，以 $\Delta t$ 为时间粒度优化各请求的运行频率与执行时刻，并检验后处理资源互斥约束。最后，对优化后的调度方案进行完整电热评价，计算系统总能耗并检验连续温度约束。
+
 % 以下为原研究路线的提纲，仅供回溯。
 % \section{求解瓶颈与总体思路}
 % 沿用第三章模型，说明搜索代价与可复用的运算。

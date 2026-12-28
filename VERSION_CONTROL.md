@@ -1,6 +1,6 @@
 # 版本回溯说明
 
-第三章当前正式算法和固定运行入口以根目录 [FORMAL_ALGORITHMS.md](FORMAL_ALGORITHMS.md) 与 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json) 为准。2026-12-27 选定 MixedPrefix 的 Lean 实现（登记 ID `MixedPrefixLean`，固定提交 `5834d548f6ab77ade305da44067fe69b0403908a`）。正式实验须按登记核查实际来源和入口，不要求将大型实验分支合入 main。12 月 17 日 Exact、12 月 8 日冻结版、Core 研究版和第四章既有对照保留其历史身份。
+第三章 QLDP 和第四章 F-QLDP 的固定入口见 [FORMAL_ALGORITHMS.md](FORMAL_ALGORITHMS.md) 与 [FORMAL_ALGORITHMS.json](FORMAL_ALGORITHMS.json)。D287 沿用第三章 Lean 实现（原始回执 ID `MixedPrefixLean`，提交 `5834d548f6ab77ade305da44067fe69b0403908a`），第四章采用三机制版 Freq2（提交 `9ee5957c022bcd8d448555881eef76129cd73935`）。旧版与原始实验标签按各自归档解释。正式实验须按登记核查实际来源和入口，不要求将大型实验分支合入 main。
 
 2026-10-07建立当前项目的首次基线。远程仓库：<https://github.com/YBEMR/paper>。
 

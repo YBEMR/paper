@@ -136,10 +136,11 @@ def main():
     args = parser.parse_args()
 
     official = json.loads(REGISTRY.read_text(encoding="utf-8"))["chapter3"]
-    if official["status"] != "official":
+    if (official["status"] != "official" or official["id"] != "QLDP"
+            or official["name"] != "QLDP" or official["implementation_id"] != "MixedPrefixLean"):
         parser.error("No approved chapter 3 algorithm")
     config = official
-    if args.algorithm is not None and args.algorithm != official["id"]:
+    if args.algorithm not in (None, official["id"], official["implementation_id"]):
         config = official["archived_versions"].get(args.algorithm)
         if config is None or config["status"] != "superseded":
             parser.error(f"Unknown or unavailable chapter 3 algorithm: {args.algorithm!r}")
@@ -158,7 +159,7 @@ def main():
     head = check_sources(checkout, entry)
     prepared_count = None
     extra = {}
-    if config["id"] == "MixedPrefixLean":
+    if config is official:
         base_path = args.exact_checkout or os.environ.get("EXACT_ROOT")
         if not base_path:
             parser.error("Lean requires --exact-checkout or EXACT_ROOT for the prepared Exact base")
@@ -191,6 +192,13 @@ def main():
         result["upstream_commit"] = entry["upstream"]["commit"]
         result["checked_prepared_dependencies"] = prepared_count
         result["arm_is_cli_option"] = entry["arm_is_cli_option"]
+    # Frozen launch scripts compare the entire default receipt to identity.json.
+    # Explicit --algorithm QLDP reports the public ID and the implementation ID.
+    if config is official:
+        if args.algorithm == official["id"]:
+            result["implementation_id"] = official["implementation_id"]
+        else:
+            result["algorithm_id"] = official["implementation_id"]
     result.update(extra)
     print(json.dumps(result, ensure_ascii=False))
 

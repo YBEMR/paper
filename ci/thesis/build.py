@@ -62,6 +62,16 @@ def pages(pdf):
                                    input=pdf.read_bytes())
     return data.decode("utf-8").replace("\r","").rstrip("\f").split("\f")
 
+def check_algorithm_names(pages):
+    # The glossary alone must not satisfy the Chapter 3 inclusion check.
+    compact = [re.sub(r"\s+", "", page) for page in pages]
+    if len(compact) < 2 or not any(re.search(r"(?<!-)QLDP算法参数", p) for p in compact):
+        raise RuntimeError("Missing QLDP parameter table. Check Chapter 3 inclusion.")
+    if not any("缩略词表" in p and "F-QLDP" in p for p in compact):
+        raise RuntimeError("Missing F-QLDP in the list of abbreviations.")
+    if any("MixedPrefix" in p for p in compact):
+        raise RuntimeError("Old algorithm name still present in the compiled thesis.")
+
 def build():
     with tempfile.TemporaryDirectory(prefix="thesis-") as tmp:
         d = Path(tmp)/"copy"
@@ -72,8 +82,7 @@ def build():
         pdf = d/"main.pdf"
         new = pages(pdf)
         baseline = pages(SRC/"main.pdf")
-        if not new or len(new) < 2 or not any("MixedPrefix" in p for p in new):
-            raise RuntimeError("Unexpected output. Check main.tex and chapter inclusion.")
+        check_algorithm_names(new)
         OUT.mkdir(exist_ok=False)
         shutil.copyfile(pdf, OUT/"main.pdf")
         for i in range(0,len(new),10):

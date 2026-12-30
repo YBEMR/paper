@@ -160,135 +160,84 @@ NPU 是针对神经网络计算特点设计的专用处理器，通常采用专�
 \section{多核系统热建模与热管理技术}
 \label{sec:ch02-thermal-management}
 
-前文介绍了处理器的基本功耗模型以及通过调节运行频率降低能耗的方法。然而，处理器在消耗电能的同时也会产生热量，若产生的热量不能及时散出，其工作温度便会升高。在多核系统中，不同处理单元的功耗和散热条件存在差异，各单元的温度还会受到邻近区域发热的影响。因此，在进行异构任务调度与能耗优化时，除了计算任务执行过程中的能量消耗，还需要分析处理器温度随运行状态的变化情况。
+在多核系统中，任务分配及运行频率的调整会改变各处理单元的功耗，进而影响其工作温度。为了在降低系统总能耗的同时满足温度约束，需要根据各处理单元的功耗及散热条件，分析任务执行过程中各处理单元的温度变化。
 
 \subsection{温度与功耗的耦合关系}
 \label{subsec:ch02-thermal-power}
 
-处理器在执行计算任务时，晶体管的开关活动以及漏电流所消耗的电能大部分会转化为热量，并通过芯片封装及散热装置向外界环境传递。当处理器的发热功率大于向外传递的热流率时，部分热量会积存在芯片内部，使处理器温度升高；当发热功率小于散出的热流率时，处理器温度则会下降。因此，处理器的工作温度不仅与当前功耗有关，还取决于自身的散热条件及此前的运行状态\cite{skadron2003temperature,stan2003hotspot}。
+处理器消耗的电能大部分转化为热量，并通过芯片封装及散热装置向外界环境传递。当发热功率大于散热功率时，处理器温度逐渐升高。当发热功率小于散热功率时，处理器温度逐渐降低。由于芯片各区域的发热功率及散热条件存在差异，即使系统总功耗相同，芯片内部的温度分布也可能随任务分配方式的不同而有所差异\cite{skadron2003temperature,stan2003hotspot}。
 
-对于集成多个处理单元的芯片，各区域承担的计算负载不同，发热情况也会有所差异。例如，当大量推理任务集中在同一加速器上执行时，该区域可能产生较为集中的热量，并在芯片内部形成局部热点。即使系统的总功耗相同，热量产生的位置及其传递路径不同，也可能使各处理单元的温度呈现不同的分布。因此，仅通过系统总功耗难以准确判断芯片内部各处理单元的温度是否满足要求\cite{skadron2003temperature,stan2003hotspot}。
-
-另一方面，温度的变化也会影响处理器的功耗。由前文的静态功耗模型可知，漏电功耗与器件的漏电流有关，而漏电流通常会随着工作温度的升高而增加。在一定的温度范围内，为便于进行系统级能耗分析，可以采用线性近似描述固定工作状态下的温度相关功耗，即\cite{fan2013leakagethermal}
-
+另一方面，由第\ref{subsec:ch02-power-energy-model}节可知，处理器温度的升高通常会使漏电功耗增大。在一定的温度范围内，当处理单元的运行状态及电压频率工作点保持不变时，可采用线性模型近似描述其功耗与温度之间的关系\cite{fan2013leakagethermal}
 \begin{equation}
-P(T)\approx P_{\mathrm{ref}}+\beta(T-T_{\mathrm{ref}}),
-  \label{eq:ch02-leakage-linear}
+ P(T)\approx P^{\mathrm{ref}}+\beta(T-T_{\mathrm{ref}}).
+ \label{eq:ch02-leakage-linear}
 \end{equation}
+式中，$T_{\mathrm{ref}}$ 为功耗参考温度，$P^{\mathrm{ref}}$ 为处理单元在该温度下的功耗，$\beta$ 为温度相关功耗系数，单位为 W/K。处理单元的运行状态或运行频率发生变化时，相应的参考功耗及温度相关功耗系数也可能发生变化。
 
-式中，$T_{\mathrm{ref}}$ 为功耗参考温度，$P_{\mathrm{ref}}$ 为处理器在该温度下的参考功耗，$\beta$ 为温度相关功耗系数。参考功耗和温度相关功耗系数与处理器的运行频率、供电电压及工作状态有关。即使运行配置相同，处理器的瞬时功耗也可能随温度变化。
-
-功耗产生的热量会影响处理器温度，而温度又会通过漏电功耗影响后续的发热功率，二者由此形成相互作用的电热耦合关系。在持续执行推理任务的过程中，若只采用固定功耗估计系统能耗，就可能忽略温度变化带来的额外能量消耗。为了进一步描述这一过程，需要建立能够反映热量传递与温度变化规律的热模型。
+由此可见，处理单元的功耗会影响其温度变化，而温度又会通过漏电功耗影响后续的发热功率，二者之间存在电热耦合关系。因此，即使同一推理请求在相同的加速器上以相同的频率执行，若执行前加速器的温度不同，其执行能耗也可能有所差异。
 
 \subsection{热阻热容网络模型}
 \label{subsec:ch02-thermal-rc}
 
-处理器内部产生的热量可以通过芯片材料、封装和散热装置向外界传递。对于给定的传热路径，其两端的温差越大，通常能够传递的热流率也越大；而材料、几何结构及散热条件则决定了热量传递的难易程度。热阻热容（Resistance-Capacitance，RC）模型利用热传导过程与电路中电流传递过程之间的相似性，将较为复杂的热传递过程表示为由热阻和热容构成的等效网络，是处理器体系结构级热分析中常用的建模方法。HotSpot 等热建模方法采用这一思想描述芯片不同功能模块及封装结构的温度变化\cite{skadron2003temperature,stan2003hotspot}。
+为描述处理器的发热及散热过程，常采用热阻热容（Resistance-Capacitance，RC）网络进行建模。该方法利用传热过程与电路中电流传递过程的相似性，将温差、热流率、热阻及热容分别对应于电路中的电压、电流、电阻及电容。HotSpot 热模型采用上述方法描述芯片各功能模块及封装结构的温度变化\cite{huang2004,stan2003hotspot}。
 
-在热阻热容模型中，热阻用于描述热量通过某一传热路径时所受到的阻碍。若该路径两端的温度分别为 $T_1$ 和 $T_2$，规定由节点 1 指向节点 2 为热流的正方向。在热阻 $R_{\mathrm{th}}$ 近似不变的情况下，热流率可由下式描述：
+热阻反映热量沿某一传热路径传递的难易程度，单位为 K/W。设传热路径两端的温度分别为 $T_1$ 和 $T_2$，热阻为 $R_{\mathrm{th}}$，则由节点 1 流向节点 2 的热流率为 $(T_1-T_2)/R_{\mathrm{th}}$。热容反映物体储存热量的能力，单位为 J/K。在热容 $C_{\mathrm{th}}$ 保持不变的条件下，物体吸收的净热量为 $\Delta Q$ 时，其温升为 $\Delta T=\Delta Q/C_{\mathrm{th}}$。
 
+如图\ref{fig:ch02-thermal-rc}所示，将处理器视为一个热节点，设节点温度为 $T(t)$，环境温度为 $T_{\mathrm{amb}}$，节点的发热功率为 $P(t)$。图中 $\theta(t)=T(t)-T_{\mathrm{amb}}$ 表示节点相对于环境的温升。根据热量平衡关系，节点单位时间内积存的热量等于发热功率与散热功率之差，即
 \begin{equation}
-\dot{Q}_{12}=\frac{T_1-T_2}{R_{\mathrm{th}}}.
-  \label{eq:ch02-thermal-resistance}
+ C_{\mathrm{th}}\frac{\mathrm dT(t)}{\mathrm dt}
+ =P(t)-\frac{T(t)-T_{\mathrm{amb}}}{R_{\mathrm{th}}}.
+ \label{eq:ch02-thermal-single}
 \end{equation}
 
-式中，$\dot{Q}_{12}$ 表示从节点 1 指向节点 2 的有符号热流率，单位为 W；$R_{\mathrm{th}}$ 的单位为 K/W。当热流率为负时，实际传热方向与规定的正方向相反。对于相同的温差，热阻越小，热量越容易沿该路径传递。
-
-与热阻描述热量传递能力不同，热容反映的是物体储存热量的能力。对于热容为 $C_{\mathrm{th}}$ 的物体，若其温度升高 $\Delta T$，且在此温度范围内热容可视为常数，则物体所增加的热能可表示为
-
-\begin{equation}
-\Delta Q=C_{\mathrm{th}}\Delta T,
-  \label{eq:ch02-thermal-capacitance}
-\end{equation}
-
-其中，$C_{\mathrm{th}}$ 的单位为 J/K。在相同的净吸热量下，热容越大的物体温升越小。因此，热阻和热容分别从热量传递和热量积存两个方面影响处理器的温度变化。
-
-表\ref{tab:ch02-thermal-analogy} 给出了热学物理量与等效电路中相应物理量之间的关系。利用这种对应关系，可以将处理器的发热功率表示为电流源，将温度或相对于环境的温升表示为电压，并通过热阻和热容建立相应的温度演化模型。
-
-\begin{table}[!tbp]
-  \centering\wuhao
-  \bicaption{热学物理量与电学物理量的对应关系}{Correspondence between thermal and electrical quantities}
-  \label{tab:ch02-thermal-analogy}
-  \begin{tabularx}{.83\linewidth}{@{}Xcc@{}}
-    \toprule
-    热学物理量 & 单位 & 电学等效量 \\
-    \midrule
-    温差（或相对于参考点的温升） & K & 电压 \\
-    热流率、发热功率 & W & 电流 \\
-    热阻 & K/W & 电阻 \\
-    热容 & J/K & 电容 \\
-    \bottomrule
-  \end{tabularx}
-\end{table}
-
-如图\ref{fig:ch02-thermal-rc} 所示，将处理器视为一个热节点，用热阻描述节点与环境之间的传热。设处理器的节点温度为 $T(t)$，环境温度为 $T_{\mathrm{amb}}$，发热功率为 $P(t)$。发热功率与散热功率之差决定了节点温度的变化率。根据热量平衡关系得到单节点热模型
-
-\begin{equation}
-C_{\mathrm{th}}\frac{\mathrm{d}T(t)}{\mathrm{d}t}
-=P(t)-\frac{T(t)-T_{\mathrm{amb}}}{R_{\mathrm{th}}}.
-  \label{eq:ch02-thermal-single}
-\end{equation}
-
-式中，右侧第一项表示处理器单位时间内产生的热量，第二项表示其通过热阻向环境传递的热流率。当处理器的发热功率发生变化时，温度并不会立即达到新的平衡状态，而是随热量的积存或释放逐渐变化\cite{skadron2003temperature,stan2003hotspot}。
-
-\begin{figure}[!tbp]
+\begin{figure}[H]
   \centering
   \includegraphics[width=.70\linewidth]{assets/ch02/ch02_thermal_rc.pdf}
   \bicaption{单节点热阻热容等效模型}{Single-node thermal RC equivalent model}
   \label{fig:ch02-thermal-rc}
 \end{figure}
 
-\begin{samepage}设环境温度、热阻和热容保持不变，且在 $t\geq 0$ 时发热功率为常数 $P$。若节点初始温度为 $T(0)$，则由上述热平衡方程可得
-%
+为说明节点温度随时间的变化规律，设环境温度、热阻和热容均保持不变，且在所考察的时间区间内发热功率恒为 $P$。以该区间的起点为时间原点，由式\eqref{eq:ch02-thermal-single}可得
 \begin{equation}
-T(t)=T_{\infty}+\big[T(0)-T_{\infty}\big]
-\exp\left(-\frac{t}{\tau_{\mathrm{th}}}\right),
-  \label{eq:ch02-thermal-step}
-\end{equation}\end{samepage}
-
-其中，$T_{\infty}=T_{\mathrm{amb}}+PR_{\mathrm{th}}$，$\tau_{\mathrm{th}}=R_{\mathrm{th}}C_{\mathrm{th}}$。$T_{\infty}$ 表示在该恒定发热功率下最终趋近的稳态温度，$\tau_{\mathrm{th}}$ 为热时间常数，其值越大，节点温度接近稳态的过程越慢。在上述条件下，经过一个热时间常数，节点温度的变化量约占总变化量的 \(63.2\%\)，即 \(1-\exp(-1)\)。发热功率和环境温度一定时，热阻越大，稳态温度越高。热阻相同时，热容越大，温度变化越慢。实际运行中，处理器的负载与频率可能在温度达到稳态前再次改变。
+ T(t)=T_\infty+[T(0)-T_\infty]\exp\left(-\frac{t}{\tau_{\mathrm{th}}}\right).
+ \label{eq:ch02-thermal-step}
+\end{equation}
+式中，$T_\infty=T_{\mathrm{amb}}+PR_{\mathrm{th}}$ 为稳态温度，$\tau_{\mathrm{th}}=R_{\mathrm{th}}C_{\mathrm{th}}$ 为热时间常数。热时间常数越大，节点温度趋近稳态温度的过程越慢。当处理器的发热功率再次发生变化时，节点可能尚未达到稳态，此时需以该时刻的温度为初始温度，计算下一时间区间内的温度变化。
 
 \FloatBarrier
 \subsection{多核系统热耦合与瞬态热响应}
 \label{subsec:ch02-thermal-coupling}
 
-单节点热模型能够描述处理器的基本温度变化规律，但它将整个研究对象视为具有统一温度的区域，难以反映多核芯片内部的温度分布。对于包含多个处理单元的异构系统，各单元不仅能够通过封装结构向外散热，还可能通过芯片内部的材料相互传递热量。因此，可以在单节点热模型的基础上，将不同计算区域及主要散热结构分别表示为热节点，并通过节点间的热阻描述相应的传热路径，从而构成多节点热阻热容网络\cite{skadron2003temperature,stan2003hotspot}。
+单节点热模型将处理器视为温度均匀的整体，难以反映不同处理单元之间的温度差异。对于异构多核系统，可将芯片的局部发热区域及主要散热结构分别表示为热节点，并通过热阻连接具有传热路径的节点，构成多节点热阻热容网络\cite{skadron2003temperature,stan2003hotspot}。
 
-图\ref{fig:ch02-thermal-network}中，两个处理单元分别对应局部热节点 A 和 B。两者之间存在直接传热路径，也可通过公共散热节点 S 传递热量。当一个处理单元的计算负载增加、发热功率升高时，另一个处理单元的温度也可能随之升高。这种由传热引起的相互影响称为热耦合。
+如图\ref{fig:ch02-thermal-network}所示，两个处理单元分别对应局部热节点 A 和 B。两者之间既可以通过热阻 $R_{AB}$ 直接传递热量，也可以通过公共散热节点 S 相互影响。即使两个处理单元之间不存在直接传热路径，当其中一个处理单元的发热功率增大时，另一个处理单元的温度也可能随之升高。这种由热量传递引起的相互影响称为热耦合。
 
-\begin{figure}[!tbp]
+\begin{figure}[H]
   \centering
   \includegraphics[width=.79\linewidth]{assets/ch02/ch02_thermal_network.pdf}
   \bicaption{多节点热阻热容网络示意图}{Illustration of a multi-node thermal RC network}
   \label{fig:ch02-thermal-network}
 \end{figure}
 
-设热网络中第 $i$ 个节点的温度和热容分别为 $T_i(t)$ 和 $C_i^{\mathrm{th}}$，其发热功率为 $P_i(t)$。记与节点 $i$ 直接相连的其他热节点集合为 $\mathcal{N}_i$，节点 $i$ 与节点 $j$ 之间的热阻为 $R_{ij}$。则根据各节点的热量平衡关系，可以得到一般形式的多节点热模型：
-
+设热节点 $v$ 的温度、热容及发热功率分别为 $T_v(t)$、$C_v^{\mathrm{th}}$ 和 $P_v(t)$，与节点 $v$ 直接相连的其他热节点集合为 $\mathcal N_v$。记节点 $v$ 与节点 $w$ 之间的热导为 $g_{vw}=1/R_{vw}$，节点 $v$ 与环境之间的直接热导为 $g_{v,\mathrm{amb}}$。根据热量平衡关系可得
 \begin{equation}
-C_i^{\mathrm{th}}\frac{\mathrm{d}T_i(t)}{\mathrm{d}t}
-=P_i(t)
--\sum_{j\in\mathcal{N}_i}\frac{T_i(t)-T_j(t)}{R_{ij}}
--g_{i,\mathrm{amb}}\big[T_i(t)-T_{\mathrm{amb}}\big].
-  \label{eq:ch02-thermal-network}
+ C_v^{\mathrm{th}}\frac{\mathrm dT_v(t)}{\mathrm dt}
+ =P_v(t)-\sum_{w\in\mathcal N_v}g_{vw}[T_v(t)-T_w(t)]
+ -g_{v,\mathrm{amb}}[T_v(t)-T_{\mathrm{amb}}].
+ \label{eq:ch02-thermal-network}
 \end{equation}
+式中，求和项表示节点 $v$ 向相邻节点传递的净热流率。当节点 $v$ 与环境之间不存在直接传热路径时，$g_{v,\mathrm{amb}}=0$。对于没有独立热源的散热节点，取 $P_v(t)=0$。若考虑温度对功耗的影响，可将式\eqref{eq:ch02-leakage-linear}所示的温度相关功耗模型代入式\eqref{eq:ch02-thermal-network}，求解各节点的温度变化。
 
-式中，第二项表示节点 $i$ 与其他热节点之间的净传热损失，$g_{i,\mathrm{amb}}$ 为节点 $i$ 与环境之间的直接热导。当节点与环境之间不存在直接传热路径时，该项取零；存在直接路径时，热导为相应热阻的倒数。对于只承担热传递和热量积存作用的散热节点，其自身发热功率可以取零。若进一步考虑温度对功耗的影响，则发热功率 $P_i$ 也可以写为与节点温度有关的函数，并与上述热模型共同计算\cite{skadron2003temperature,fan2013leakagethermal}。
-
-从上述关系可以看出，某一处理单元的温度不仅取决于自身的发热功率，还会受到其他节点温度的影响。因此，对于具有相同系统总能耗的两个任务调度方案，如果各处理单元的任务分布和功耗变化过程不同，其温度轨迹及峰值温度仍可能存在差异。这也使任务分配、执行顺序及频率选择成为影响异构系统热状态的重要因素。
-
-芯片和散热结构具有热容，负载变化后，先前积存的热量仍会影响后续的温度变化。如图\ref{fig:ch02-thermal-history}所示，系统在前一场景中分别经历高、低两种负载，进入后一场景时的初始温度不同。即使此后的发热功率相同，两条温度轨迹也需要经过一段时间才逐渐接近。
-
-设系统在时刻 $t_b$ 由一个运行场景切换至另一个运行场景，采用包含全部热节点温度的向量 $\boldsymbol{T}(t)$ 表示系统的热状态。在热容为正且发热功率有限的热网络模型中，即使场景切换时处理器的运行配置和功耗发生改变，温度状态仍然是连续的，即
-
+采用包含各热节点温度的向量 $\boldsymbol T(t)$ 表示系统的热状态。设系统在时刻 $t_b$ 发生场景切换。由于各节点的热容为正，在发热功率及传热速率有限的情况下，即使任务负载发生突变，节点温度也不会发生突变，即
 \begin{equation}
-\boldsymbol{T}(t_b^+)=\boldsymbol{T}(t_b^-).
-  \label{eq:ch02-thermal-continuity}
+ \boldsymbol T(t_b^+)=\boldsymbol T(t_b^-).
+ \label{eq:ch02-thermal-continuity}
 \end{equation}
+式中，$\boldsymbol T(t_b^-)$ 和 $\boldsymbol T(t_b^+)$ 分别表示场景切换时热状态的左极限和右极限。前一场景结束时各节点的温度即为后一场景开始时相应节点的初始温度。
 
-其中，$t_b^-$ 和 $t_b^+$ 分别表示场景切换前后无限接近边界的时刻。因此，前一场景结束时的热状态就是后一场景开始时的初始热状态。若将连续运行过程中的各个场景分别进行热分析，并在场景边界将温度恢复为统一的初始值，就可能忽略前期运行所积累的热量，从而导致对后续温度变化及热约束满足情况的误判。
+为说明前一场景的负载对后一场景温度变化的影响，图\ref{fig:ch02-thermal-history}给出了单节点热模型在两种负载下的温度曲线。前一场景的发热功率分别为 $6\,\mathrm W$ 和 $2\,\mathrm W$，两种情况下后一场景的发热功率均为 $8\,\mathrm W$。由式\eqref{eq:ch02-thermal-step}可得，在 $3\,\mathrm s$ 处进行场景切换时，两种情况下的节点温度分别约为 $48.31\,^\circ\mathrm C$ 和 $32.77\,^\circ\mathrm C$。此时两者相差约 $15.54\,{}^\circ\mathrm C$。进入后一场景后，两者的温差逐渐减小，但到 $5\,\mathrm s$ 时仍相差约 $5.72\,{}^\circ\mathrm C$。
 
-\begin{figure}[!tbp]
+\begin{figure}[H]
   \centering
   \includegraphics[width=.93\linewidth]{assets/ch02/ch02_thermal_history.pdf}
   \bicaption{不同历史负载对后续温度变化的影响}{Effects of different workload histories on subsequent temperature evolution}
@@ -297,19 +246,17 @@ C_i^{\mathrm{th}}\frac{\mathrm{d}T_i(t)}{\mathrm{d}t}
   \parbox{.93\linewidth}{\wuhao\setlength{\baselineskip}{13pt}单节点热模型计算示意，非实测数据。环境温度和初温均为 \(25\,^\circ\mathrm{C}\)，热阻为 \(5\,\mathrm{K/W}\)，热容为 \(0.4\,\mathrm{J/K}\)，在 \(3\,\mathrm{s}\) 处切换。切换前的发热功率分别为 \(6\,\mathrm{W}\) 和 \(2\,\mathrm{W}\)，切换后均为 \(8\,\mathrm{W}\)。示例按分段恒定功率计算。\par}
 \end{figure}
 
-除了场景边界处的温度，运行过程中出现的峰值温度也是热约束分析需要关注的对象。由式\eqref{eq:ch02-thermal-network}所描述的多节点传热关系可知，各处理单元的温度变化不仅与自身的发热功率有关，还受到其他节点温度的影响。即使在相邻功耗状态切换时刻之间，局部温度也可能在区间内部达到峰值。因此，仅检查场景边界或若干离散时刻的温度，并不能保证整个运行过程均满足温度约束。对于具有严格温度约束的任务调度问题，还需要结合连续热模型分析各运行区间内可能达到的最高温度。
+上述示例中发热功率分段恒定。考虑电热耦合时，实际功耗还会随温度变化。
+
+由式\eqref{eq:ch02-thermal-network}可知，在多节点热网络中，即使节点的发热功率不变，其与相邻节点之间的热流率也会随温差而变化。若节点的净吸热功率在相邻两次运行状态变化之间由正变负，则节点温度在该区间内部达到局部峰值。因此，仅检查区间端点的温度难以保证整个区间内均满足温度约束。
 
 \FloatBarrier
 \subsection{动态热管理技术}
 \label{subsec:ch02-dtm}
 
-为了避免处理器在运行过程中出现过高的温度，通常采用动态热管理（Dynamic Thermal Management，DTM）技术，根据系统的运行状态调整计算资源的使用方式和发热情况。与单纯依靠改善封装和散热装置降低温度的方法不同，动态热管理主要关注系统运行过程中可以进行调整的计算决策。在多核系统中，常见的热管理手段包括动态电压频率调节、任务分配与迁移，以及对部分计算资源的活动状态进行控制等\cite{skadron2003temperature,maity2022future}。
+动态热管理（Dynamic Thermal Management，DTM）技术通过调整运行频率及任务分配等方式控制处理器温度。反应式热管理方法通常在温度接近设定阈值时降低运行频率或调整计算负载\cite{skadron2003temperature}。预测式热管理方法则结合后续任务的计算需求及系统热模型，预测处理器温度的变化，提前调整任务分配方案\cite{maity2022future}。
 
-其中，DVFS 可以通过降低处理器的供电电压和工作频率减少发热功率，是处理器温度调节中常用的手段。然而，降低频率可能延长任务的执行时间，因此在具有实时性要求的系统中，频率调整还需要受到任务截止时间的限制。与频率调节相比，任务分配及迁移主要通过改变各处理单元承担的计算负载来调整芯片内部的发热分布。例如，当某一处理单元的温度较高时，可以将后续任务分配给能够执行该任务的其他处理单元，以减轻局部热负载。但由于异构处理单元的计算能力、能耗特性及热耦合关系存在差异，调整任务分配不一定能够同时降低系统能耗和峰值温度，具体效果需要结合任务执行情况与温度演化过程进行分析。
-
-从热管理决策的时机来看，常见方法既包括根据当前温度采取调节措施的反应式热管理，也包括根据热模型及后续任务需求提前调整运行配置的预测式热管理。反应式方法通常在温度接近设定阈值时降低频率或调整计算负载。预测式方法则可以在制定当前调度决策时，进一步考虑其对后续温度变化的影响，为即将到来的计算任务保留必要的温度余量。例如，已有面向 CPU–GPU 异构嵌入式系统的研究将未来任务信息与温度预测相结合，通过协调任务映射和运行频率，在满足实时性要求的同时控制平台的峰值温度\cite{skadron2003temperature,maity2022future}。
-
-在多场景连续推理中，当前场景的调度决策会改变下一场景的初始热状态，进而影响后续请求执行时的功耗。因此，按单个请求或单个场景的能耗选择运行配置，可能使整个任务流的系统总能耗升高。本文利用上述热模型分析任务分配、执行时序和频率选择对温度轨迹的影响，在满足请求截止时间和连续温度约束的前提下优化系统总能耗。
+即使前一场景的请求均已执行完毕，场景切换时的热状态仍会影响后续请求的执行能耗。因此，本文在各场景任务需求及请求释放序列已知的条件下，对整个任务流进行离线联合调度，利用电热耦合模型计算系统总能耗，并检验各监测节点在调度窗口内是否始终满足温度约束。
 
 \section{任务调度与优化算法}
 \label{sec:ch02-scheduling-optimization}
